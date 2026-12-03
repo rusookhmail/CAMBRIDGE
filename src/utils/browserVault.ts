@@ -147,11 +147,21 @@ export function scheduleBrowserVaultMirror(delayMs = 1500): void {
     mirrorInFlight = true;
     try {
       const status = await apiFetch<BackupStatusPayload>('/api/backup/status');
+      const existing = await readVaultSnapshot();
+
       if (status.isEmpty) {
-        const existing = await readVaultSnapshot();
         if (existing && existing.instanceId === status.instanceId) {
           await clearVaultSnapshot();
         }
+        return;
+      }
+
+      const currentItemCount = status.documents + status.notes + status.vocabBooks + 1;
+      if (
+        existing &&
+        existing.instanceId === status.instanceId &&
+        existing.itemCount === currentItemCount
+      ) {
         return;
       }
 
@@ -163,7 +173,7 @@ export function scheduleBrowserVaultMirror(delayMs = 1500): void {
       await writeVaultSnapshot({
         instanceId: status.instanceId,
         updatedAt: Date.now(),
-        itemCount: status.documents + status.notes + status.vocabBooks + 1,
+        itemCount: currentItemCount,
         zipBlob,
       });
     } catch {

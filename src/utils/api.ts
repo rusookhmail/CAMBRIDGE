@@ -1,3 +1,12 @@
+const mutationListeners = new Set<() => void>();
+
+export function onApiMutation(listener: () => void): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -11,6 +20,12 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   }
+
+  const method = (options?.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && !url.startsWith('/api/backup/')) {
+    mutationListeners.forEach((cb) => cb());
+  }
+
   return data as T;
 }
 

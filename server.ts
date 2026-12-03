@@ -5,7 +5,6 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import {
   createWorkspaceZip,
   restoreFromCloudIfNeeded,
@@ -2951,12 +2950,17 @@ app.post('/api/backup/restore', backupUpload.single('backup'), async (req, res) 
   }
 });
 
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
 async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
 
   await restoreFromCloudIfNeeded();
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

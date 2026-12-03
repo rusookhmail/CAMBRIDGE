@@ -152,6 +152,7 @@ export async function restoreFromCloudIfNeeded(): Promise<void> {
         Authorization: `Bearer ${cfg.key}`,
         apikey: cfg.key,
       },
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return;
 

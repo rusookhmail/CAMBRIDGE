@@ -1,7 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type * as PdfJsTypes from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { UPLOAD_ROOT } from './db.ts';
+
+let pdfjsPromise: Promise<typeof PdfJsTypes> | null = null;
+function getPdfJs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
+  }
+  return pdfjsPromise;
+}
 
 export interface ExtractedPdfPage {
   pageNumber: number;
@@ -14,7 +22,8 @@ export interface ExtractedPdfResult {
   fullText: string;
 }
 
-function openPdfDocument(data: Uint8Array) {
+async function openPdfDocument(data: Uint8Array) {
+  const pdfjsLib = await getPdfJs();
   return pdfjsLib.getDocument({
     data,
     useWorkerFetch: false,
@@ -24,7 +33,7 @@ function openPdfDocument(data: Uint8Array) {
   });
 }
 
-async function readPageText(pdfDoc: pdfjsLib.PDFDocumentProxy, pageNumber: number): Promise<ExtractedPdfPage> {
+async function readPageText(pdfDoc: PdfJsTypes.PDFDocumentProxy, pageNumber: number): Promise<ExtractedPdfPage> {
   const page = await pdfDoc.getPage(pageNumber);
   try {
     const content = await page.getTextContent();
@@ -43,7 +52,7 @@ export async function extractPdfPages(filePath: string): Promise<ExtractedPdfRes
   const buffer = await fs.readFile(safePath);
   const data = new Uint8Array(buffer);
 
-  const loadingTask = openPdfDocument(data);
+  const loadingTask = await openPdfDocument(data);
   const pdfDoc = await loadingTask.promise;
   try {
     const pageCount = pdfDoc.numPages;
@@ -73,7 +82,7 @@ export async function extractPdfInitialPages(
   const buffer = await fs.readFile(safePath);
   const data = new Uint8Array(buffer);
 
-  const loadingTask = openPdfDocument(data);
+  const loadingTask = await openPdfDocument(data);
   const pdfDoc = await loadingTask.promise;
   try {
     const pageCount = pdfDoc.numPages;
@@ -109,7 +118,7 @@ export async function extractPdfPageRangeBatched(
   const buffer = await fs.readFile(safePath);
   const data = new Uint8Array(buffer);
 
-  const loadingTask = openPdfDocument(data);
+  const loadingTask = await openPdfDocument(data);
   const pdfDoc = await loadingTask.promise;
   try {
     const pageCount = pdfDoc.numPages;
