@@ -131,11 +131,30 @@ export async function extractPdfPageRangeBatched(
 }
 
 export function resolveSafeUploadPath(storedPath: string): string {
-  const resolved = path.resolve(storedPath);
-  if (!resolved.startsWith(UPLOAD_ROOT + path.sep)) {
+  const trimmed = (storedPath || '').trim();
+  if (!trimmed) {
     throw new Error('Access denied: invalid file path');
   }
-  return resolved;
+
+  const resolved = path.resolve(trimmed);
+  if (resolved.startsWith(UPLOAD_ROOT + path.sep)) {
+    return resolved;
+  }
+
+  // Fallback for backups restored to a different DATA_DIR (e.g. local ./data -> /var/data)
+  const normalized = trimmed.replace(/\\/g, '/');
+  const uploadsMarker = '/uploads/';
+  const idx = normalized.lastIndexOf(uploadsMarker);
+  const rel = idx >= 0 ? normalized.slice(idx + uploadsMarker.length) : path.posix.basename(normalized);
+  if (!rel || rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+    throw new Error('Access denied: invalid file path');
+  }
+
+  const candidate = path.resolve(UPLOAD_ROOT, rel);
+  if (!candidate.startsWith(UPLOAD_ROOT + path.sep)) {
+    throw new Error('Access denied: invalid file path');
+  }
+  return candidate;
 }
 
 export interface ParsedCambridgePaperInfo {

@@ -1,11 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
-import { db, UPLOAD_ROOT } from './server/db.ts';
+import {
+  createWorkspaceZip,
+  restoreFromCloudIfNeeded,
+  restoreWorkspaceFromZip,
+  scheduleCloudSync,
+} from './server/backup.ts';
+import { db, getStorageSummary, UPLOAD_ROOT } from './server/db.ts';
 import {
   analyzeSyllabusDocument,
   chatWithStudyPlanner,
@@ -41,6 +48,18 @@ dotenv.config();
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
+
+// Automatically mirror workspace changes to free external cloud storage when configured
+app.use('/api', (req, res, next) => {
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        scheduleCloudSync();
+      }
+    });
+  }
+  next();
+});
 
 function isValidHttpUrl(rawUrl: string): boolean {
   try {
@@ -85,6 +104,11 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+const backupUpload = multer({
+  dest: os.tmpdir(),
+  limits: { fileSize: 512 * 1024 * 1024 },
 });
 
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
@@ -426,9 +450,13 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
               return false;
             }
             return true;
-          }).catch(() => {
-            // ignore background indexing errors on deleted/malformed PDFs
-          });
+          })
+            .then(() => {
+              scheduleCloudSync();
+            })
+            .catch(() => {
+              // ignore background indexing errors on deleted/malformed PDFs
+            });
         });
       }
 
@@ -1902,9 +1930,13 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
               return false;
             }
             return true;
-          }).catch(() => {
-            // ignore background indexing errors
-          });
+          })
+            .then(() => {
+              scheduleCloudSync();
+            })
+            .catch(() => {
+              // ignore background indexing errors
+            });
         });
       }
 
@@ -2758,8 +2790,64 @@ app.delete('/api/planner/plans/:id', (req, res) => {
   }
 });
 
+// ========================
+// WORKSPACE BACKUP & RESTORE
+// ========================
+
+app.get('/api/backup/status', (_req, res) => {
+  try {
+    const docCount = (db.prepare('SELECT COUNT(*) as c FROM documents').get() as { c: number }).c;
+    const noteCount = (db.prepare('SELECT COUNT(*) as c FROM notes').get() as { c: number }).c;
+    const vocabCount = (db.prepare('SELECT COUNT(*) as c FROM vocab_books').get() as { c: number }).c;
+    res.json({
+      ...getStorageSummary(),
+      documents: docCount,
+      notes: noteCount,
+      vocabBooks: vocabCount,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/backup/export', async (_req, res) => {
+  const tmpZipPath = path.join(os.tmpdir(), `cambridgeai-backup-${crypto.randomUUID()}.zip`);
+  try {
+    await createWorkspaceZip(tmpZipPath);
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.download(tmpZipPath, `cambridgeai-backup-${stamp}.zip`, () => {
+      fs.unlink(tmpZipPath).catch(() => undefined);
+    });
+  } catch (err) {
+    fs.unlink(tmpZipPath).catch(() => undefined);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/backup/restore', backupUpload.single('backup'), async (req, res) => {
+  const uploadedFile = req.file;
+  if (!uploadedFile) {
+    res.status(400).json({ error: 'Please select a CambridgeAI backup .zip file.' });
+    return;
+  }
+
+  try {
+    const result = await restoreWorkspaceFromZip(uploadedFile.path);
+    res.json({
+      ok: true,
+      ...result,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  } finally {
+    await fs.unlink(uploadedFile.path).catch(() => undefined);
+  }
+});
+
 async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
+
+  await restoreFromCloudIfNeeded();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -2776,7 +2864,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cambridge AS Study server running on http://0.0.0.0:${PORT}`);
+    console.log(`CambridgeAI server running on http://0.0.0.0:${PORT}`);
   });
 }
 

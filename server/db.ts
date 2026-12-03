@@ -1,16 +1,33 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+function resolveDataDir(): string {
+  const envDir = process.env.DATA_DIR?.trim();
+  if (envDir) {
+    return path.resolve(envDir);
+  }
+  try {
+    if (fs.existsSync('/var/data') && fs.statSync('/var/data').isDirectory()) {
+      fs.accessSync('/var/data', fs.constants.W_OK);
+      return '/var/data';
+    }
+  } catch {
+    // Fall back to local workspace ./data directory if /var/data is unavailable or read-only
+  }
+  return path.resolve(process.cwd(), 'data');
+}
+
+export const DATA_DIR = resolveDataDir();
+export const DB_PATH = path.join(DATA_DIR, 'study.db');
 export const UPLOAD_ROOT = path.resolve(DATA_DIR, 'uploads');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
 
-export const db = new DatabaseSync(path.join(DATA_DIR, 'study.db'));
-
-db.exec(`
+function initDatabase(database: DatabaseSync) {
+  database.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 
@@ -259,47 +276,135 @@ db.exec(`
     plan_id TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS workspace_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
 
-const ensureColumn = (table: string, column: string, definition: string) => {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-  if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  database
+    .prepare("INSERT OR IGNORE INTO workspace_meta (key, value) VALUES ('instance_id', ?)")
+    .run(crypto.randomUUID());
+
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+
+  ensureColumn('notes', 'illustrated_note_json', 'TEXT');
+  ensureColumn('documents', 'illustrated_note_json', 'TEXT');
+
+  const seedSubject = database.prepare(`
+    INSERT OR IGNORE INTO subjects (id, code, name, description, accent_color, image_path)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  seedSubject.run(
+    'economics',
+    '9708',
+    'Economics',
+    'Cambridge International AS Level Economics (9708): Microeconomics, price systems, market failure, macroeconomic policy, and international trade.',
+    '#0F766E',
+    '/src/assets/images/subject_economics_editorial_1796139301222.jpg'
+  );
+
+  seedSubject.run(
+    'islamic-studies',
+    '9488',
+    'Islamic Studies',
+    'Cambridge International AS Level Islamic Studies (9488): Qur’anic studies, Hadith & Sunnah, early Islamic history, jurisprudence, and theological foundations.',
+    '#B45309',
+    '/src/assets/images/subject_islamic_studies_editorial_1796139302628.jpg'
+  );
+
+  seedSubject.run(
+    'thinking-skills',
+    '9694',
+    'Thinking Skills',
+    'Cambridge International AS Level Thinking Skills (9694): Problem solving, spatial and numerical reasoning, critical analysis, argument evaluation, and reasoning.',
+    '#3730A3',
+    '/src/assets/images/subject_thinking_skills_editorial_1796139302427.jpg'
+  );
+}
+
+let activeDb = new DatabaseSync(DB_PATH);
+initDatabase(activeDb);
+
+export const db: DatabaseSync = new Proxy({} as DatabaseSync, {
+  get(_target, prop) {
+    const value = Reflect.get(activeDb, prop, activeDb);
+    return typeof value === 'function' ? value.bind(activeDb) : value;
+  },
+});
+
+export function checkpointDatabase(): void {
+  activeDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+}
+
+export function restoreDatabaseFromFile(tempDbPath: string): void {
+  const probe = new DatabaseSync(tempDbPath);
+  try {
+    const check = probe.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    if (check?.quick_check !== 'ok') {
+      throw new Error('Backup database failed integrity check.');
+    }
+    const tables = probe
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('subjects', 'documents')")
+      .all() as { name: string }[];
+    if (tables.length < 2) {
+      throw new Error('Backup file is not a valid CambridgeAI workspace database.');
+    }
+  } finally {
+    probe.close();
   }
-};
 
-ensureColumn('notes', 'illustrated_note_json', 'TEXT');
-ensureColumn('documents', 'illustrated_note_json', 'TEXT');
+  activeDb.close();
+  fs.rmSync(`${DB_PATH}-wal`, { force: true });
+  fs.rmSync(`${DB_PATH}-shm`, { force: true });
+  fs.copyFileSync(tempDbPath, DB_PATH);
+  activeDb = new DatabaseSync(DB_PATH);
+  initDatabase(activeDb);
+}
 
-// Seed the three core Cambridge International AS Level subjects if missing
-const seedSubject = db.prepare(`
-  INSERT OR IGNORE INTO subjects (id, code, name, description, accent_color, image_path)
-  VALUES (?, ?, ?, ?, ?, ?)
-`);
+export function getWorkspaceInstanceId(): string {
+  const row = activeDb
+    .prepare("SELECT value FROM workspace_meta WHERE key = 'instance_id'")
+    .get() as { value: string } | undefined;
+  return row?.value || '';
+}
 
-seedSubject.run(
-  'economics',
-  '9708',
-  'Economics',
-  'Cambridge International AS Level Economics (9708): Microeconomics, price systems, market failure, macroeconomic policy, and international trade.',
-  '#0F766E',
-  '/src/assets/images/subject_economics_editorial_1796139301222.jpg'
-);
+export function isWorkspaceEmpty(): boolean {
+  const counts = activeDb
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM documents) +
+        (SELECT COUNT(*) FROM notes) +
+        (SELECT COUNT(*) FROM vocab_books) +
+        (SELECT COUNT(*) FROM study_plans) +
+        (SELECT COUNT(*) FROM essay_sessions) +
+        (SELECT COUNT(*) FROM lectures) AS total`
+    )
+    .get() as { total: number };
+  return (counts?.total || 0) === 0;
+}
 
-seedSubject.run(
-  'islamic-studies',
-  '9488',
-  'Islamic Studies',
-  'Cambridge International AS Level Islamic Studies (9488): Qur’anic studies, Hadith & Sunnah, early Islamic history, jurisprudence, and theological foundations.',
-  '#B45309',
-  '/src/assets/images/subject_islamic_studies_editorial_1796139302628.jpg'
-);
+export function getStorageSummary() {
+  const defaultLocal = path.resolve(process.cwd(), 'data');
+  const persistentConfigured = DATA_DIR !== defaultLocal;
+  const cloudSyncConfigured = Boolean(
+    process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_KEY?.trim()
+  );
+  return {
+    dataDir: DATA_DIR,
+    persistentConfigured,
+    cloudSyncConfigured,
+    isRender: Boolean(process.env.RENDER),
+    instanceId: getWorkspaceInstanceId(),
+    isEmpty: isWorkspaceEmpty(),
+  };
+}
 
-seedSubject.run(
-  'thinking-skills',
-  '9694',
-  'Thinking Skills',
-  'Cambridge International AS Level Thinking Skills (9694): Problem solving, spatial and numerical reasoning, critical analysis, argument evaluation, and reasoning.',
-  '#3730A3',
-  '/src/assets/images/subject_thinking_skills_editorial_1796139302427.jpg'
-);
+
