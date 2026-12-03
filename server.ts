@@ -57,6 +57,13 @@ dotenv.config();
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
+function sendRouteError(res: express.Response, err: unknown) {
+  const e = err as Error & { statusCode?: number };
+  const status =
+    typeof e?.statusCode === 'number' && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 500;
+  res.status(status).json({ error: e?.message || 'Unexpected server error' });
+}
+
 let backgroundPdfQueue: Promise<void> = Promise.resolve();
 function enqueueBackgroundPdfTask(task: () => Promise<void>) {
   backgroundPdfQueue = backgroundPdfQueue
@@ -310,7 +317,7 @@ app.get('/api/dashboard', (_req, res) => {
 
     res.json({ subjects: enrichedSubjects, totals, recentEssays, recentNotes });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -347,7 +354,7 @@ app.post('/api/subjects', (req, res) => {
     const created = db.prepare('SELECT * FROM subjects WHERE id = ?').get(finalId);
     res.status(201).json(created);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -408,7 +415,7 @@ app.get('/api/documents/search', (req, res) => {
       notes: noteMatches,
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -428,7 +435,7 @@ app.get('/api/subjects/:id/documents', (req, res) => {
       .all(id, section, section, year, year);
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -574,6 +581,15 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
       if (isCloudSyncEnabled()) {
         await syncUploadFileToCloud(file.path);
       }
+      if (section === 'past_paper' && finalCategory === 'mark_scheme') {
+        if (providedPairedQpId) {
+          db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id = ?').run(providedPairedQpId);
+        } else {
+          db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id IN (SELECT id FROM documents WHERE subject_id = ?)').run(
+            subjectId
+          );
+        }
+      }
       createdDocs.push(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
     }
 
@@ -592,7 +608,7 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
       enqueueBackgroundPdfTask(task);
     }
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -617,7 +633,7 @@ app.post('/api/subjects/:id/documents/url', (req, res) => {
 
     res.status(201).json(db.prepare('SELECT * FROM documents WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -655,9 +671,16 @@ app.patch('/api/documents/:docId', (req, res) => {
       `UPDATE documents SET title = ?, category = ?, year = ?, session = ?, paper_number = ?, variant = ?, linked_paper_key = ?, summary = ? WHERE id = ?`
     ).run(title, category, year, session, paper_number, variant, linkedKey, summary, docId);
 
+    if (existing.section === 'past_paper') {
+      db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id = ? OR ms_doc_id = ?').run(docId, docId);
+      if (typeof req.body.pairedQpId === 'string' && req.body.pairedQpId.trim()) {
+        db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id = ?').run(req.body.pairedQpId.trim());
+      }
+    }
+
     res.json(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -675,7 +698,7 @@ app.post('/api/documents/:docId/summarize', async (req, res) => {
     db.prepare('UPDATE documents SET summary = ? WHERE id = ?').run(summary, doc.id);
     res.json({ summary });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -704,7 +727,7 @@ app.get('/api/documents/:docId/text', (req, res) => {
       .all(req.params.docId);
     res.json({ pages });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -717,6 +740,10 @@ app.delete('/api/documents/:docId', async (req, res) => {
       res.status(404).json({ error: 'Document not found' });
       return;
     }
+    db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id = ? OR ms_doc_id = ?').run(
+      req.params.docId,
+      req.params.docId
+    );
     db.prepare('DELETE FROM documents WHERE id = ?').run(req.params.docId);
     if (doc.file_path) {
       try {
@@ -735,7 +762,7 @@ app.delete('/api/documents/:docId', async (req, res) => {
     }
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -752,7 +779,7 @@ app.get('/api/subjects/:id/syllabus', (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -810,7 +837,7 @@ app.post('/api/subjects/:id/syllabus/analyze', async (req, res) => {
       .all(subjectId) as Record<string, unknown>[];
     res.json(saved.map((r) => ({ ...r, subtopics: parseJsonSafe(r.subtopics_json as string, []) })));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -823,7 +850,7 @@ app.get('/api/essays', (req, res) => {
       .all(subjectId, subjectId) as Record<string, unknown>[];
     res.json(rows.map(serializeEssayRow));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -838,7 +865,7 @@ app.get('/api/essays/:id', (req, res) => {
     }
     res.json(serializeEssayRow(row));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -961,7 +988,7 @@ app.post('/api/essays/random-question', async (req, res) => {
     const saved = db.prepare('SELECT * FROM essay_sessions WHERE id = ?').get(sessionId) as Record<string, unknown>;
     res.status(201).json(serializeEssayRow(saved));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1032,7 +1059,7 @@ app.post('/api/mcq/generate', async (req, res) => {
       questions: result.questions || [],
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1064,7 +1091,7 @@ app.post('/api/essays/:id/understand', async (req, res) => {
     );
     res.json({ understanding });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1094,7 +1121,7 @@ app.post('/api/essays/:id/research', async (req, res) => {
     );
     res.json({ research_plan: researchPlan });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1126,7 +1153,7 @@ app.post('/api/essays/:id/outline', async (req, res) => {
     );
     res.json({ outline });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1167,7 +1194,7 @@ app.put('/api/essays/:id/draft', (req, res) => {
 
     res.json({ saved: true, draft_history: history.slice(0, 25) });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1208,7 +1235,7 @@ app.post('/api/essays/:id/review', async (req, res) => {
     );
     res.json({ review });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1249,7 +1276,7 @@ app.post('/api/essays/:id/fill-gaps', async (req, res) => {
     );
     res.json({ review: updatedReview });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1284,7 +1311,7 @@ app.post('/api/essays/:id/complete', async (req, res) => {
 
     res.json({ status: 'completed', related_questions: related });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1293,7 +1320,7 @@ app.delete('/api/essays/:id', (req, res) => {
     db.prepare('DELETE FROM essay_sessions WHERE id = ?').run(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1315,7 +1342,7 @@ app.get('/api/notes', (req, res) => {
       .all(subjectId, subjectId, category, category, q, q, q, q);
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1350,7 +1377,7 @@ app.post('/api/notes', (req, res) => {
     );
     res.status(201).json(db.prepare('SELECT * FROM notes WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1377,7 +1404,7 @@ app.put('/api/notes/:id', (req, res) => {
     );
     res.json(db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1386,7 +1413,7 @@ app.delete('/api/notes/:id', (req, res) => {
     db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1521,7 +1548,7 @@ app.post('/api/notes/compile', async (req, res) => {
 
     res.json({ noteSpec: compiled });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1542,7 +1569,7 @@ app.post('/api/notes/compile/edit', async (req, res) => {
     });
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1625,7 +1652,7 @@ app.post('/api/notes/compile/save', async (req, res) => {
       document: db.prepare('SELECT * FROM documents WHERE id = ?').get(docId),
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1638,7 +1665,7 @@ app.get('/api/playlists', (req, res) => {
       .all(subjectId, subjectId);
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1658,7 +1685,7 @@ app.post('/api/playlists', (req, res) => {
     );
     res.status(201).json(db.prepare('SELECT * FROM playlists WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1668,7 +1695,7 @@ app.delete('/api/playlists/:id', (req, res) => {
     db.prepare('DELETE FROM playlists WHERE id = ?').run(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1685,7 +1712,7 @@ app.get('/api/lectures', (req, res) => {
       .all(subjectId, subjectId, playlistId, playlistId);
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1715,7 +1742,7 @@ app.post('/api/lectures', (req, res) => {
     ).run(id, subject_id, topic?.trim() || '', playlist_id || null, title.trim(), youtube_url.trim(), ytId, notes?.trim() || '');
     res.status(201).json(db.prepare('SELECT * FROM lectures WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1743,7 +1770,7 @@ app.put('/api/lectures/:id', (req, res) => {
     );
     res.json(db.prepare('SELECT * FROM lectures WHERE id = ?').get(req.params.id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1767,7 +1794,7 @@ app.post('/api/lectures/:id/summarize', async (req, res) => {
     db.prepare('UPDATE lectures SET ai_summary = ? WHERE id = ?').run(summary, req.params.id);
     res.json({ ai_summary: summary });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1776,7 +1803,7 @@ app.delete('/api/lectures/:id', (req, res) => {
     db.prepare('DELETE FROM lectures WHERE id = ?').run(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1788,7 +1815,7 @@ app.get('/api/iq-games/scores', (_req, res) => {
       .all();
     res.json(scores);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1817,7 +1844,7 @@ app.post('/api/iq-games/scores', (req, res) => {
     ).run(id, game_id, cleanScore, cleanMax, cleanLevel, cleanAcc, String(details || '').slice(0, 200));
     res.status(201).json(db.prepare('SELECT * FROM iq_game_scores WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1885,7 +1912,7 @@ app.post('/api/iq-games/topic-quiz', async (req, res) => {
     });
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1898,7 +1925,7 @@ app.get('/api/focus', (_req, res) => {
     ).total;
     res.json({ sessions, totalMinutes });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1919,7 +1946,7 @@ app.post('/api/focus', (req, res) => {
     );
     res.status(201).json(db.prepare('SELECT * FROM focus_sessions WHERE id = ?').get(id));
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -1937,7 +1964,7 @@ app.get('/api/assistant/messages', (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2001,7 +2028,7 @@ app.post('/api/assistant/chat', async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2010,7 +2037,7 @@ app.delete('/api/assistant/messages', (_req, res) => {
     db.prepare('DELETE FROM chat_messages').run();
     res.json({ cleared: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2033,7 +2060,7 @@ app.post('/api/english/upgrade', async (req, res) => {
     });
     res.json({ result });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2049,7 +2076,7 @@ app.get('/api/vocab/books', (_req, res) => {
     });
     res.json(enriched);
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2173,7 +2200,7 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
       enqueueBackgroundPdfTask(task);
     }
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2281,7 +2308,7 @@ app.post('/api/vocab/books/:bookId/extract', async (req, res) => {
 
     res.json({ addedCount: added.length, startPage, endPage, extractedUpToPage: newCursor });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2307,7 +2334,7 @@ app.delete('/api/vocab/books/:bookId', async (req, res) => {
     }
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2336,7 +2363,7 @@ app.get('/api/vocab/words', (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2350,7 +2377,7 @@ app.patch('/api/vocab/words/:wordId', (req, res) => {
     db.prepare('UPDATE vocab_words SET mastery_status = ? WHERE id = ?').run(mastery_status, req.params.wordId);
     res.json({ updated: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2359,7 +2386,7 @@ app.delete('/api/vocab/words/:wordId', (req, res) => {
     db.prepare('DELETE FROM vocab_words WHERE id = ?').run(req.params.wordId);
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2413,7 +2440,7 @@ app.post('/api/vocab/teach', async (req, res) => {
     const lesson = await generateVocabLessonSession({ words, focusPrompt });
     res.json({ lesson, words });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2441,7 +2468,7 @@ app.post('/api/vocab/practice', async (req, res) => {
     }
     res.json({ feedback });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2486,7 +2513,7 @@ app.post('/api/essays/:id/recommend-vocab', async (req, res) => {
 
     res.json({ recommendations });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2699,7 +2726,7 @@ app.get('/api/planner', (_req, res) => {
   try {
     res.json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2743,7 +2770,7 @@ app.put('/api/planner/exams', (req, res) => {
 
     res.json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2851,7 +2878,7 @@ app.post('/api/planner/generate', async (req, res) => {
 
     res.status(201).json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2987,7 +3014,7 @@ app.post('/api/planner/chat', async (req, res) => {
 
     res.json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -2996,7 +3023,7 @@ app.delete('/api/planner/chat', (_req, res) => {
     db.prepare('DELETE FROM study_planner_messages').run();
     res.json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3006,7 +3033,7 @@ app.patch('/api/planner/items/:id', (req, res) => {
     db.prepare('UPDATE study_plan_items SET completed = ? WHERE id = ?').run(completed, req.params.id);
     res.json({ id: req.params.id, completed: completed === 1 });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3015,7 +3042,7 @@ app.delete('/api/planner/plans/:id', (req, res) => {
     db.prepare('DELETE FROM study_plans WHERE id = ?').run(req.params.id);
     res.json(getPlannerPayload());
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3036,7 +3063,7 @@ app.get('/api/backup/status', (_req, res) => {
       vocabBooks: vocabCount,
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3049,7 +3076,7 @@ app.post('/api/backup/sync', async (_req, res) => {
       ...getCloudSyncDiagnostics(),
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3063,7 +3090,7 @@ app.get('/api/backup/export', async (_req, res) => {
     });
   } catch (err) {
     fs.unlink(tmpZipPath).catch(() => undefined);
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   }
 });
 
@@ -3081,7 +3108,7 @@ app.post('/api/backup/restore', backupUpload.single('backup'), async (req, res) 
       ...result,
     });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message });
+    sendRouteError(res, err);
   } finally {
     await fs.unlink(uploadedFile.path).catch(() => undefined);
   }

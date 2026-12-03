@@ -281,6 +281,26 @@ function initDatabase(database: DatabaseSync) {
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS paper_mcq_cache (
+    id TEXT PRIMARY KEY,
+    qp_doc_id TEXT NOT NULL,
+    ms_doc_id TEXT,
+    question_number INTEGER NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    question_text TEXT NOT NULL,
+    option_a TEXT NOT NULL,
+    option_b TEXT NOT NULL,
+    option_c TEXT NOT NULL,
+    option_d TEXT NOT NULL,
+    correct_option TEXT NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(qp_doc_id, question_number),
+    FOREIGN KEY (qp_doc_id) REFERENCES documents(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_paper_mcq_cache_qp ON paper_mcq_cache(qp_doc_id);
 `);
 
   database

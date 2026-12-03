@@ -15,14 +15,48 @@ export function consumeLastCloudSyncError(): string | null {
   return err;
 }
 
+const AI_RETRYABLE_PREFIXES = [
+  '/api/mcq/',
+  '/api/essays/',
+  '/api/notes/compile',
+  '/api/assistant/chat',
+  '/api/english/upgrade',
+  '/api/vocab/teach',
+  '/api/vocab/practice',
+  '/api/vocab/books/',
+  '/api/iq-games/topic-quiz',
+  '/api/planner/generate',
+  '/api/planner/chat',
+];
+
+function isRetryableAiEndpoint(url: string, method: string): boolean {
+  if (method === 'DELETE' || url.includes('/upload')) return false;
+  if (AI_RETRYABLE_PREFIXES.some((prefix) => url.startsWith(prefix))) return true;
+  if (url.endsWith('/summarize') || url.endsWith('/syllabus/analyze')) return true;
+  return false;
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(options?.headers || {}),
-    },
-  });
+  const method = (options?.method || 'GET').toUpperCase();
+  const canAutoRetry503 = !(options?.body instanceof FormData) && isRetryableAiEndpoint(url, method);
+
+  let res: Response;
+  let attempt = 0;
+  while (true) {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(options?.headers || {}),
+      },
+    });
+    if (res.status === 503 && canAutoRetry503 && attempt === 0) {
+      attempt += 1;
+      await new Promise((r) => setTimeout(r, 2500));
+      continue;
+    }
+    break;
+  }
 
   const syncHeader = res.headers.get('X-Cloud-Sync-Error');
   lastCloudSyncError = syncHeader ? syncHeader.trim() : null;
@@ -32,7 +66,6 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   }
 
-  const method = (options?.method || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD' && !url.startsWith('/api/backup/')) {
     mutationListeners.forEach((cb) => cb());
   }

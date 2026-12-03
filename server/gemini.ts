@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { GoogleGenAI, Type, type GenerateContentResponse } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentResponse } from '@google/genai';
 import { ensureUploadFileAvailable } from './backup.ts';
 import { db } from './db.ts';
 
@@ -20,58 +21,146 @@ function getClient(): GoogleGenAI {
 
 const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const modelCooldownUntil: Record<string, number> = {};
+
+function thinkingConfigFor(model: string, level: 'low' | 'default' = 'low') {
+  if (level === 'low' && model === PRIMARY_GEMINI_MODEL) {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+  }
+  return {};
+}
+
+function parseGeminiJson<T>(raw: string | undefined, fallback: T): T {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  const cleaned = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function getErrorStatus(err: unknown): number | undefined {
+  const e = err as { status?: number; code?: number; statusCode?: number; error?: { code?: number; status?: string } };
+  if (typeof e?.statusCode === 'number') return e.statusCode;
+  if (typeof e?.status === 'number') return e.status;
+  if (typeof e?.code === 'number') return e.code;
+  if (typeof e?.error?.code === 'number') return e.error.code;
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as { error?: { code?: number } };
+    if (typeof parsed?.error?.code === 'number') return parsed.error.code;
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function parseRetryDelayMs(err: unknown): number | null {
+  const raw = err instanceof Error ? err.message : String(err);
+  const m = raw.match(/retryDelay["']?\s*:\s*["'](\d+(?:\.\d+)?)s["']/i) || raw.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+  if (!m) return null;
+  const sec = Number(m[1]);
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  return Math.min(10_000, Math.max(800, Math.round(sec * 1000)));
+}
 
 function isTransientGeminiError(err: unknown): boolean {
-  const status = (err as { status?: number; code?: number })?.status ?? (err as { code?: number })?.code;
+  const status = getErrorStatus(err);
   if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
     return true;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|high demand|overloaded|try again|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
     msg
   );
 }
 
-function formatGeminiError(err: unknown): Error {
+function formatGeminiError(err: unknown): Error & { statusCode?: number } {
   const raw = err instanceof Error ? err.message : String(err);
+  const status = getErrorStatus(err);
+
+  const attachStatus = (e: Error, code?: number): Error & { statusCode?: number } => {
+    const out = e as Error & { statusCode?: number };
+    if (code) out.statusCode = code;
+    return out;
+  };
+
   try {
     const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
     if (parsed?.error?.message) {
       if (parsed.error.code === 503 || parsed.error.status === 'UNAVAILABLE') {
-        return new Error('AI service is temporarily busy (503). Please try again in a few seconds.');
+        return attachStatus(
+          new Error('AI service is temporarily busy (503). Please try again in a few seconds.'),
+          503
+        );
       }
       if (parsed.error.code === 429 || parsed.error.status === 'RESOURCE_EXHAUSTED') {
-        return new Error('AI rate limit reached (429). Please wait a moment and try again.');
+        return attachStatus(new Error('AI rate limit reached (429). Please wait a moment and try again.'), 429);
       }
-      return new Error(parsed.error.message);
+      return attachStatus(new Error(parsed.error.message), parsed.error.code || status);
     }
   } catch {
     // plain text error
   }
-  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
-    return new Error('AI service is temporarily busy (503). Please try again in a few seconds.');
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw) || status === 503) {
+    return attachStatus(
+      new Error('AI service is temporarily busy (503). Please try again in a few seconds.'),
+      503
+    );
   }
-  return err instanceof Error ? err : new Error(raw);
+  if (/429|RESOURCE_EXHAUSTED/i.test(raw) || status === 429) {
+    return attachStatus(new Error('AI rate limit reached (429). Please wait a moment and try again.'), 429);
+  }
+  return attachStatus(err instanceof Error ? err : new Error(raw), status);
 }
 
 async function callWithRetry<T>(fn: (model: string) => Promise<T>): Promise<T> {
-  const models = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
-  let lastError: unknown;
+  const now = Date.now();
+  const primaryInCooldown = (modelCooldownUntil[PRIMARY_GEMINI_MODEL] || 0) > now;
+  const fallbackInCooldown = (modelCooldownUntil[FALLBACK_GEMINI_MODEL] || 0) > now;
 
-  for (const model of models) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        return await fn(model);
-      } catch (err) {
-        lastError = err;
-        if (!isTransientGeminiError(err)) {
-          throw formatGeminiError(err);
-        }
-        if (attempt === 0) {
-          const delayMs = 850 + Math.floor(Math.random() * 350);
-          await new Promise((r) => setTimeout(r, delayMs));
-        }
+  // Prefer whichever model is not currently cooling down from 503/429
+  const firstModel =
+    primaryInCooldown && !fallbackInCooldown ? FALLBACK_GEMINI_MODEL : PRIMARY_GEMINI_MODEL;
+  const secondModel = firstModel === PRIMARY_GEMINI_MODEL ? FALLBACK_GEMINI_MODEL : PRIMARY_GEMINI_MODEL;
+
+  const schedule: Array<{ model: string; waitBeforeMs: number }> = [
+    { model: firstModel, waitBeforeMs: 0 },
+    { model: secondModel, waitBeforeMs: 300 },
+    { model: secondModel, waitBeforeMs: 1400 },
+    { model: firstModel, waitBeforeMs: 2600 },
+    { model: secondModel, waitBeforeMs: 4200 },
+    { model: firstModel, waitBeforeMs: 6000 },
+  ];
+
+  let lastError: unknown;
+  let suggestedDelayMs: number | null = null;
+
+  for (const step of schedule) {
+    const waitMs = suggestedDelayMs
+      ? Math.max(step.waitBeforeMs, suggestedDelayMs)
+      : step.waitBeforeMs;
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs + Math.floor(Math.random() * 350)));
+    }
+    suggestedDelayMs = null;
+
+    try {
+      const result = await fn(step.model);
+      modelCooldownUntil[step.model] = 0;
+      return result;
+    } catch (err) {
+      lastError = err;
+      if (!isTransientGeminiError(err)) {
+        throw formatGeminiError(err);
       }
+      modelCooldownUntil[step.model] = Date.now() + 90_000;
+      suggestedDelayMs = parseRetryDelayMs(err);
     }
   }
 
@@ -91,7 +180,41 @@ function getDocumentText(documentId: string, maxChars = 65000): string {
   return combined.trim();
 }
 
-async function buildDocumentPart(documentId: string, maxTextChars = 65000) {
+function getCompactPaperText(documentId: string, maxChars: number, isMarkScheme = false): string {
+  const pages = db
+    .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+    .all(documentId) as { page_number: number; content: string }[];
+  if (pages.length === 0) return '';
+
+  const filtered = pages.filter((p) => {
+    const text = p.content.replace(/\s+/g, ' ').trim();
+    if (text.length < 30) return false;
+    if (/^\s*BLANK PAGE\s*$/i.test(text)) return false;
+    if (pages.length > 2 && p.page_number === 1 && /READ THESE INSTRUCTIONS FIRST/i.test(text) && !/\b1\s+[A-D]\b/.test(text)) {
+      return false;
+    }
+    if (isMarkScheme && pages.length > 3 && /Generic Marking Principles|Publishable Mark Scheme/i.test(text) && !/\b1\s+[ABCD]\b/.test(text)) {
+      return false;
+    }
+    return true;
+  });
+
+  const targetPages = filtered.length > 0 ? filtered : pages;
+  let combined = '';
+  for (const p of targetPages) {
+    const normalized = p.content.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    const chunk = `[Page ${p.page_number}]\n${normalized}\n\n`;
+    if (combined.length + chunk.length > maxChars) break;
+    combined += chunk;
+  }
+  return combined.trim();
+}
+
+async function buildDocumentPart(
+  documentId: string,
+  maxTextChars = 65000,
+  options?: { compactPaper?: boolean; isMarkScheme?: boolean }
+) {
   const doc = db
     .prepare('SELECT id, title, file_path, mime_type, file_size FROM documents WHERE id = ?')
     .get(documentId) as
@@ -100,25 +223,31 @@ async function buildDocumentPart(documentId: string, maxTextChars = 65000) {
 
   if (!doc) throw new Error('Document not found');
 
-  const text = getDocumentText(documentId, maxTextChars);
+  const text = options?.compactPaper
+    ? getCompactPaperText(documentId, maxTextChars, options.isMarkScheme)
+    : getDocumentText(documentId, maxTextChars);
   // If text extraction yielded substantial text, return text; otherwise send PDF inlineData if <= 14MB
   if (text.length >= 250) {
     return { doc, textPart: `Document "${doc.title}":\n${text}`, pdfInlinePart: null };
   }
 
   if (doc.file_path && doc.mime_type === 'application/pdf' && doc.file_size <= 14 * 1024 * 1024) {
-    const safePath = await ensureUploadFileAvailable(doc.file_path);
-    const buffer = await fs.readFile(safePath);
-    return {
-      doc,
-      textPart: `Document "${doc.title}" (PDF attached):`,
-      pdfInlinePart: {
-        inlineData: {
-          mimeType: 'application/pdf',
-          data: buffer.toString('base64'),
+    try {
+      const safePath = await ensureUploadFileAvailable(doc.file_path);
+      const buffer = await fs.readFile(safePath);
+      return {
+        doc,
+        textPart: `Document "${doc.title}" (PDF attached):`,
+        pdfInlinePart: {
+          inlineData: {
+            mimeType: 'application/pdf',
+            data: buffer.toString('base64'),
+          },
         },
-      },
-    };
+      };
+    } catch {
+      // Fall back gracefully to whatever text was already indexed
+    }
   }
 
   return { doc, textPart: `Document "${doc.title}":\n${text || '(No extractable text)'}`, pdfInlinePart: null };
@@ -143,6 +272,7 @@ Organise the syllabus cleanly into ordered topics with syllabus topic codes, con
       model,
       contents: { parts },
       config: {
+        ...thinkingConfigFor(model, 'low'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -175,7 +305,7 @@ Organise the syllabus cleanly into ordered topics with syllabus topic codes, con
     })
   );
 
-  return JSON.parse((response.text ?? '[]').trim());
+  return parseGeminiJson(response.text, []);
 }
 
 export async function summarizeUploadedDocument(title: string, subjectName: string, documentId: string) {
@@ -194,6 +324,9 @@ export async function summarizeUploadedDocument(title: string, subjectName: stri
     ai.models.generateContent({
       model,
       contents: { parts },
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+      },
     })
   );
 
@@ -258,6 +391,7 @@ ${avoidList}`,
       model,
       contents: { parts },
       config: {
+        ...thinkingConfigFor(model, 'low'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -275,7 +409,21 @@ ${avoidList}`,
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {
+    questionText: '',
+    questionNumber: '',
+    syllabusTopic: '',
+    marks: 0,
+    markSchemeExtract: '',
+    examinerReportExtract: '',
+  }) as {
+    questionText: string;
+    questionNumber?: string;
+    syllabusTopic: string;
+    marks: number;
+    markSchemeExtract: string;
+    examinerReportExtract: string;
+  };
 }
 
 export async function generateMarkingUnderstanding(params: {
@@ -333,7 +481,7 @@ ${params.examinerReportExtract}`;
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {} as Record<string, unknown>);
 }
 
 export async function generateResearchPlan(params: {
@@ -460,7 +608,7 @@ ${params.researchOverview || 'Standard AS Level context'}`;
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {} as Record<string, unknown>);
 }
 
 export async function reviewStudentEssay(params: {
@@ -533,7 +681,7 @@ ${formattedEssay}`;
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {} as Record<string, unknown>);
 }
 
 export async function generateGapFillArguments(params: {
@@ -579,7 +727,7 @@ Provide 3–4 focused conceptual explanations and analytical/evaluative angles t
     })
   );
 
-  return JSON.parse((response.text ?? '[]').trim());
+  return parseGeminiJson(response.text, []);
 }
 
 export async function findRelatedQuestionsAndKnowledge(params: {
@@ -701,7 +849,7 @@ Perform TWO distinct tasks:
     })
   );
 
-  return JSON.parse((response.text ?? '{"similarQuestions":[],"additionalKnowledge":[]}').trim());
+  return parseGeminiJson(response.text, { similarQuestions: [], additionalKnowledge: [] });
 }
 
 export async function summarizeLectureVideo(params: {
@@ -858,7 +1006,10 @@ ${params.question}`;
     ai.models.generateContent({
       model,
       contents: prompt,
-      config: { systemInstruction },
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+        systemInstruction,
+      },
     })
   );
 
@@ -902,6 +1053,9 @@ Provide:
     ai.models.generateContent({
       model,
       contents: prompt,
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+      },
     })
   );
 
@@ -972,6 +1126,7 @@ For each extracted word:
       model,
       contents: { parts },
       config: {
+        ...thinkingConfigFor(model, 'low'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -1005,7 +1160,7 @@ For each extracted word:
     })
   );
 
-  return JSON.parse((response.text ?? '[]').trim());
+  return parseGeminiJson(response.text, []);
 }
 
 export async function generateVocabLessonSession(params: {
@@ -1058,7 +1213,7 @@ Create an interactive lesson featuring:
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {} as Record<string, unknown>);
 }
 
 export async function evaluateVocabPracticeSentence(params: {
@@ -1147,7 +1302,7 @@ For each recommendation:
     })
   );
 
-  return JSON.parse((response.text ?? '[]').trim());
+  return parseGeminiJson(response.text, []);
 }
 
 function enumerateMonthWindows(startIso: string, endIso: string): { monthKey: string; monthLabel: string }[] {
@@ -1333,7 +1488,12 @@ Rules for building the Monthly Study Plan:
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim()) as {
+  return parseGeminiJson(response.text, {
+    title: '',
+    summary: '',
+    strategyNotes: '',
+    months: [],
+  }) as {
     title: string;
     summary: string;
     strategyNotes: string;
@@ -1608,7 +1768,11 @@ INSTRUCTIONS:
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim()) as {
+  return parseGeminiJson(response.text, {
+    reply: '',
+    shouldUpdatePlan: false,
+    illustratedMonths: [],
+  }) as {
     reply: string;
     shouldUpdatePlan: boolean;
     detectedExamDates?: {
@@ -1900,7 +2064,7 @@ Compile rich, accurate, textbook-grade Cambridge AS Level notes matching every s
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim());
+  return parseGeminiJson(response.text, {} as Record<string, unknown>);
 }
 
 export async function editCompiledIllustratedNote(params: {
@@ -1939,7 +2103,10 @@ Rules:
     })
   );
 
-  return JSON.parse((response.text ?? '{}').trim()) as {
+  return parseGeminiJson(response.text, {
+    assistantReply: 'Updated note.',
+    updatedNote: params.currentNote,
+  }) as {
     assistantReply: string;
     updatedNote: Record<string, unknown>;
   };
@@ -2007,6 +2174,7 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
       model,
       contents: prompt,
       config: {
+        ...thinkingConfigFor(model, 'low'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -2048,8 +2216,8 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
     })
   );
 
-  return JSON.parse((response.text ?? '{"questions":[]}').trim()) as {
-    questions: {
+  return parseGeminiJson(response.text, {
+    questions: [] as {
       id: string;
       subjectId: string;
       subjectName: string;
@@ -2060,8 +2228,20 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
       options: string[];
       correctIndex: number;
       funExplanation: string;
-    }[];
-  };
+    }[],
+  });
+}
+
+export interface Paper1McqItem {
+  questionNumber: number;
+  topic: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctOption: 'A' | 'B' | 'C' | 'D';
+  explanation: string;
 }
 
 export async function extractPaper1Mcqs(params: {
@@ -2072,13 +2252,61 @@ export async function extractPaper1Mcqs(params: {
   count?: number;
   excludeNumbers?: number[];
 }) {
-  const ai = getClient();
-  const qp = await buildDocumentPart(params.qpDocId, 65000);
-  const ms = params.msDocId ? await buildDocumentPart(params.msDocId, 45000) : null;
   const count = Math.max(3, Math.min(20, params.count ?? 10));
+  const excludeSet = new Set(params.excludeNumbers ?? []);
+
+  // 1. Check persistent cache for matching (qpDocId, msDocId) so repeat openings / size switches never hit Gemini
+  const cachedRows = db
+    .prepare(
+      `SELECT question_number, topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation
+       FROM paper_mcq_cache
+       WHERE qp_doc_id = ?
+         AND ((? IS NULL AND ms_doc_id IS NULL) OR ms_doc_id = ?)
+       ORDER BY question_number ASC`
+    )
+    .all(params.qpDocId, params.msDocId ?? null, params.msDocId ?? null) as {
+    question_number: number;
+    topic: string;
+    question_text: string;
+    option_a: string;
+    option_b: string;
+    option_c: string;
+    option_d: string;
+    correct_option: 'A' | 'B' | 'C' | 'D';
+    explanation: string;
+  }[];
+
+  const cachedAvailable: Paper1McqItem[] = cachedRows
+    .filter((r) => !excludeSet.has(r.question_number))
+    .map((r) => ({
+      questionNumber: r.question_number,
+      topic: r.topic,
+      questionText: r.question_text,
+      optionA: r.option_a,
+      optionB: r.option_b,
+      optionC: r.option_c,
+      optionD: r.option_d,
+      correctOption: r.correct_option,
+      explanation: r.explanation,
+    }));
+
+  if (cachedAvailable.length >= count) {
+    return { questions: cachedAvailable.slice(0, count) };
+  }
+
+  const ai = getClient();
+  const qp = await buildDocumentPart(params.qpDocId, 44000, { compactPaper: true });
+  const ms = params.msDocId
+    ? await buildDocumentPart(params.msDocId, 16000, { compactPaper: true, isMarkScheme: true })
+    : null;
+
+  const extractTarget = Math.min(20, Math.max(count, 15));
+  const allExcludeNumbers = Array.from(
+    new Set([...excludeSet, ...cachedRows.map((r) => r.question_number)])
+  );
   const excludeList =
-    params.excludeNumbers && params.excludeNumbers.length > 0
-      ? `Avoid repeating these already-attempted question numbers if other questions remain in the paper: ${params.excludeNumbers.join(', ')}.`
+    allExcludeNumbers.length > 0
+      ? `Avoid repeating these already-extracted question numbers if other questions remain in the paper: ${allExcludeNumbers.join(', ')}.`
       : '';
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
@@ -2086,7 +2314,7 @@ export async function extractPaper1Mcqs(params: {
       text: `You are extracting genuine Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Paper 1 Multiple Choice Questions (MCQs) from the uploaded Question Paper.
 
 CRITICAL RULES:
-1. Extract ${count} real Multiple Choice Questions verbatim from the uploaded Question Paper (keep exact wording, figures, and options A, B, C, D).
+1. Extract ${extractTarget} real Multiple Choice Questions verbatim from the uploaded Question Paper (keep exact wording, figures, and options A, B, C, D).
 2. Prefer text-based or data-table MCQs that can be solved cleanly without requiring an unrendered graph image (or clearly transcribe any numerical table into the questionText if needed).
 3. Match each questionNumber against the attached Official Mark Scheme (if provided) to lock in the exact correctOption ("A", "B", "C", or "D"). If no mark scheme is attached, solve it rigorously according to Cambridge AS Level ${params.subjectCode}.
 4. Provide a concise, clear explanation stating why the correct option is right and why the key distractors are wrong, plus a short Cambridge syllabus topic tag.
@@ -2106,6 +2334,7 @@ CRITICAL RULES:
       model,
       contents: { parts },
       config: {
+        ...thinkingConfigFor(model, 'low'),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -2145,18 +2374,57 @@ CRITICAL RULES:
     })
   );
 
-  return JSON.parse((response.text ?? '{"questions":[]}').trim()) as {
-    questions: {
-      questionNumber: number;
-      topic: string;
-      questionText: string;
-      optionA: string;
-      optionB: string;
-      optionC: string;
-      optionD: string;
-      correctOption: 'A' | 'B' | 'C' | 'D';
-      explanation: string;
-    }[];
+  const parsed = parseGeminiJson<{ questions: Paper1McqItem[] }>(response.text, { questions: [] });
+  const freshQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+
+  if (freshQuestions.length > 0) {
+    const upsertCache = db.prepare(`
+      INSERT INTO paper_mcq_cache (
+        id, qp_doc_id, ms_doc_id, question_number, topic, question_text,
+        option_a, option_b, option_c, option_d, correct_option, explanation
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(qp_doc_id, question_number) DO UPDATE SET
+        ms_doc_id = excluded.ms_doc_id,
+        topic = excluded.topic,
+        question_text = excluded.question_text,
+        option_a = excluded.option_a,
+        option_b = excluded.option_b,
+        option_c = excluded.option_c,
+        option_d = excluded.option_d,
+        correct_option = excluded.correct_option,
+        explanation = excluded.explanation
+    `);
+
+    for (const q of freshQuestions) {
+      if (typeof q.questionNumber !== 'number' || !q.questionText) continue;
+      upsertCache.run(
+        crypto.randomUUID(),
+        params.qpDocId,
+        params.msDocId ?? null,
+        q.questionNumber,
+        q.topic || 'Syllabus',
+        q.questionText,
+        q.optionA || '',
+        q.optionB || '',
+        q.optionC || '',
+        q.optionD || '',
+        (['A', 'B', 'C', 'D'].includes(q.correctOption) ? q.correctOption : 'A'),
+        q.explanation || ''
+      );
+    }
+  }
+
+  const combined = [...cachedAvailable];
+  const seenNums = new Set(combined.map((q) => q.questionNumber));
+  for (const q of freshQuestions) {
+    if (!excludeSet.has(q.questionNumber) && !seenNums.has(q.questionNumber)) {
+      combined.push(q);
+      seenNums.add(q.questionNumber);
+    }
+  }
+
+  return {
+    questions: (combined.length > 0 ? combined : freshQuestions).slice(0, count),
   };
 }
 
