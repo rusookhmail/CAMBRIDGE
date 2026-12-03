@@ -4,9 +4,19 @@ import type * as PdfJsTypes from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { UPLOAD_ROOT } from './db.ts';
 
 let pdfjsPromise: Promise<typeof PdfJsTypes> | null = null;
-function getPdfJs() {
+async function getPdfJs(): Promise<typeof PdfJsTypes> {
   if (!pdfjsPromise) {
-    pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
+    const modPath = 'pdfjs-dist/legacy/build/pdf.min.mjs';
+    pdfjsPromise = (import(modPath) as Promise<typeof PdfJsTypes>).then((lib) => {
+      try {
+        lib.GlobalWorkerOptions.workerSrc = import.meta.resolve(
+          'pdfjs-dist/legacy/build/pdf.worker.min.mjs'
+        );
+      } catch {
+        lib.GlobalWorkerOptions.workerSrc = 'pdfjs-dist/legacy/build/pdf.worker.min.mjs';
+      }
+      return lib;
+    });
   }
   return pdfjsPromise;
 }

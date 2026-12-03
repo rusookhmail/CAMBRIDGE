@@ -53,6 +53,16 @@ dotenv.config();
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
+let backgroundPdfQueue: Promise<void> = Promise.resolve();
+function enqueueBackgroundPdfTask(task: () => Promise<void>) {
+  backgroundPdfQueue = backgroundPdfQueue
+    .then(async () => {
+      await task();
+      await new Promise((r) => setTimeout(r, 150));
+    })
+    .catch(() => undefined);
+}
+
 // Automatically mirror workspace changes to free external cloud storage when configured
 app.use('/api', (req, res, next) => {
   if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
@@ -437,30 +447,29 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
       if (isPdf && hasRemaining) {
         const filePath = file.path;
-        setImmediate(() => {
-          extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
-            const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
-            if (!stillExists) return false;
-            db.exec('BEGIN');
-            try {
-              for (const p of batch) {
-                if (p.text) {
-                  insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+        enqueueBackgroundPdfTask(async () => {
+          try {
+            await extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
+              const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
+              if (!stillExists) return false;
+              db.exec('BEGIN');
+              try {
+                for (const p of batch) {
+                  if (p.text) {
+                    insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+                  }
                 }
+                db.exec('COMMIT');
+              } catch {
+                db.exec('ROLLBACK');
+                return false;
               }
-              db.exec('COMMIT');
-            } catch {
-              db.exec('ROLLBACK');
-              return false;
-            }
-            return true;
-          })
-            .then(() => {
-              scheduleCloudSync();
-            })
-            .catch(() => {
-              // ignore background indexing errors on deleted/malformed PDFs
+              return true;
             });
+            scheduleCloudSync();
+          } catch {
+            // ignore background indexing errors on deleted/malformed PDFs
+          }
         });
       }
 
@@ -2023,30 +2032,29 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
 
       if (isPdf && hasRemaining) {
         const filePath = file.path;
-        setImmediate(() => {
-          extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
-            const stillExists = db.prepare('SELECT id FROM vocab_books WHERE id = ?').get(bookId);
-            if (!stillExists) return false;
-            db.exec('BEGIN');
-            try {
-              for (const p of batch) {
-                if (p.text) {
-                  insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+        enqueueBackgroundPdfTask(async () => {
+          try {
+            await extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
+              const stillExists = db.prepare('SELECT id FROM vocab_books WHERE id = ?').get(bookId);
+              if (!stillExists) return false;
+              db.exec('BEGIN');
+              try {
+                for (const p of batch) {
+                  if (p.text) {
+                    insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+                  }
                 }
+                db.exec('COMMIT');
+              } catch {
+                db.exec('ROLLBACK');
+                return false;
               }
-              db.exec('COMMIT');
-            } catch {
-              db.exec('ROLLBACK');
-              return false;
-            }
-            return true;
-          })
-            .then(() => {
-              scheduleCloudSync();
-            })
-            .catch(() => {
-              // ignore background indexing errors
+              return true;
             });
+            scheduleCloudSync();
+          } catch {
+            // ignore background indexing errors
+          }
         });
       }
 

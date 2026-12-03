@@ -349,17 +349,24 @@ async function cloudDelete(remotePath: string): Promise<void> {
   }
 }
 
-export async function syncUploadFileToCloud(storedPath: string): Promise<void> {
-  if (!isCloudSyncEnabled()) return;
-  try {
-    const safePath = resolveSafeUploadPath(storedPath);
-    const remoteKey = toRemoteUploadKey(safePath);
-    if (!remoteKey) return;
-    const data = await fs.readFile(safePath);
-    await cloudPut(remoteKey, data, `Upload ${remoteKey}`);
-  } catch (err) {
-    console.warn('[CambridgeAI] Cloud file sync skipped:', (err as Error).message);
-  }
+let uploadSyncQueue: Promise<void> = Promise.resolve();
+
+export function syncUploadFileToCloud(storedPath: string): Promise<void> {
+  if (!isCloudSyncEnabled()) return Promise.resolve();
+  uploadSyncQueue = uploadSyncQueue
+    .then(async () => {
+      try {
+        const safePath = resolveSafeUploadPath(storedPath);
+        const remoteKey = toRemoteUploadKey(safePath);
+        if (!remoteKey) return;
+        const data = await fs.readFile(safePath);
+        await cloudPut(remoteKey, data, `Upload ${remoteKey}`);
+      } catch (err) {
+        console.warn('[CambridgeAI] Cloud file sync skipped:', (err as Error).message);
+      }
+    })
+    .catch(() => undefined);
+  return uploadSyncQueue;
 }
 
 export async function deleteCloudUploadFile(storedPath: string): Promise<void> {
