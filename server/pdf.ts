@@ -14,37 +14,120 @@ export interface ExtractedPdfResult {
   fullText: string;
 }
 
+function openPdfDocument(data: Uint8Array) {
+  return pdfjsLib.getDocument({
+    data,
+    useWorkerFetch: false,
+    useSystemFonts: false,
+    disableFontFace: true,
+    verbosity: 0,
+  });
+}
+
+async function readPageText(pdfDoc: pdfjsLib.PDFDocumentProxy, pageNumber: number): Promise<ExtractedPdfPage> {
+  const page = await pdfDoc.getPage(pageNumber);
+  try {
+    const content = await page.getTextContent();
+    const strings = content.items
+      .map((item) => ('str' in item ? item.str : ''))
+      .filter(Boolean);
+    const text = strings.join(' ').replace(/\s+/g, ' ').trim();
+    return { pageNumber, text };
+  } finally {
+    page.cleanup();
+  }
+}
+
 export async function extractPdfPages(filePath: string): Promise<ExtractedPdfResult> {
   const safePath = resolveSafeUploadPath(filePath);
   const buffer = await fs.readFile(safePath);
   const data = new Uint8Array(buffer);
 
-  const loadingTask = pdfjsLib.getDocument({
-    data,
-    useWorkerFetch: false,
-    useSystemFonts: true,
-    verbosity: 0,
-  });
-
+  const loadingTask = openPdfDocument(data);
   const pdfDoc = await loadingTask.promise;
-  const pageCount = pdfDoc.numPages;
-  const pages: ExtractedPdfPage[] = [];
+  try {
+    const pageCount = pdfDoc.numPages;
+    const pages: ExtractedPdfPage[] = [];
 
-  for (let i = 1; i <= pageCount; i++) {
-    const page = await pdfDoc.getPage(i);
-    const content = await page.getTextContent();
-    const strings = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .filter(Boolean);
-    const pageText = strings.join(' ').replace(/\s+/g, ' ').trim();
-    pages.push({ pageNumber: i, text: pageText });
+    for (let i = 1; i <= pageCount; i++) {
+      pages.push(await readPageText(pdfDoc, i));
+    }
+
+    const fullText = pages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
+    return { pageCount, pages, fullText };
+  } finally {
+    await pdfDoc.cleanup().catch(() => undefined);
+    await loadingTask.destroy().catch(() => undefined);
   }
+}
 
-  const fullText = pages
-    .map((p) => `[Page ${p.pageNumber}]\n${p.text}`)
-    .join('\n\n');
+/**
+ * Extracts up to `immediateLimit` pages immediately so large textbooks upload
+ * in under a second, while allowing the caller to index remaining pages asynchronously.
+ */
+export async function extractPdfInitialPages(
+  filePath: string,
+  immediateLimit = 25
+): Promise<{ pageCount: number; pages: ExtractedPdfPage[]; hasRemaining: boolean }> {
+  const safePath = resolveSafeUploadPath(filePath);
+  const buffer = await fs.readFile(safePath);
+  const data = new Uint8Array(buffer);
 
-  return { pageCount, pages, fullText };
+  const loadingTask = openPdfDocument(data);
+  const pdfDoc = await loadingTask.promise;
+  try {
+    const pageCount = pdfDoc.numPages;
+    const endPage = Math.min(pageCount, immediateLimit);
+    const pages: ExtractedPdfPage[] = [];
+
+    for (let i = 1; i <= endPage; i++) {
+      pages.push(await readPageText(pdfDoc, i));
+    }
+
+    return {
+      pageCount,
+      pages,
+      hasRemaining: pageCount > endPage,
+    };
+  } finally {
+    await pdfDoc.cleanup().catch(() => undefined);
+    await loadingTask.destroy().catch(() => undefined);
+  }
+}
+
+/**
+ * Extracts remaining PDF pages in batches and invokes `onBatch` so callers
+ * can write each batch inside a single SQLite transaction without blocking HTTP requests.
+ */
+export async function extractPdfPageRangeBatched(
+  filePath: string,
+  startPage: number,
+  batchSize = 40,
+  onBatch: (pages: ExtractedPdfPage[]) => boolean | Promise<boolean>
+): Promise<void> {
+  const safePath = resolveSafeUploadPath(filePath);
+  const buffer = await fs.readFile(safePath);
+  const data = new Uint8Array(buffer);
+
+  const loadingTask = openPdfDocument(data);
+  const pdfDoc = await loadingTask.promise;
+  try {
+    const pageCount = pdfDoc.numPages;
+    let batch: ExtractedPdfPage[] = [];
+    for (let i = startPage; i <= pageCount; i++) {
+      batch.push(await readPageText(pdfDoc, i));
+      if (batch.length >= batchSize || i === pageCount) {
+        const shouldContinue = await onBatch(batch);
+        batch = [];
+        if (!shouldContinue) break;
+        // Yield back to the event loop between batches so API traffic stays responsive
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    }
+  } finally {
+    await pdfDoc.cleanup().catch(() => undefined);
+    await loadingTask.destroy().catch(() => undefined);
+  }
 }
 
 export function resolveSafeUploadPath(storedPath: string): string {

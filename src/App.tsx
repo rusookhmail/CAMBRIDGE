@@ -177,7 +177,7 @@ export default function App() {
             onClick={() => navigateTo({ view: 'dashboard' })}
             className="text-left text-lg font-semibold font-display tracking-tight text-slate-800 dark:text-slate-100 whitespace-nowrap hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
           >
-            Cantabrigia AS
+            CambridgeAI
           </button>
           <button
             onClick={() => setMobileNavOpen(false)}
@@ -399,6 +399,7 @@ export default function App() {
 
               {route.view === 'subject' && activeSubject && (
                 <SubjectWorkspaceView
+                  key={activeSubject.id}
                   subject={activeSubject}
                   initialTab={route.tab}
                   onOpenDocument={setViewingDocument}

@@ -31,7 +31,8 @@ import {
 } from './server/gemini.ts';
 import {
   buildLinkedPaperKey,
-  extractPdfPages,
+  extractPdfInitialPages,
+  extractPdfPageRangeBatched,
   parseCambridgeFilename,
   resolveSafeUploadPath,
 } from './server/pdf.ts';
@@ -352,15 +353,19 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
       let pageCount = 0;
       let pages: { pageNumber: number; text: string }[] = [];
+      let hasRemaining = false;
+      const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
 
-      if (file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')) {
+      if (isPdf) {
         try {
-          const extracted = await extractPdfPages(file.path);
+          const extracted = await extractPdfInitialPages(file.path, 25);
           pageCount = extracted.pageCount;
           pages = extracted.pages;
+          hasRemaining = extracted.hasRemaining;
         } catch {
           pageCount = 0;
           pages = [];
+          hasRemaining = false;
         }
       } else if (file.mimetype.startsWith('text/')) {
         const textContent = await fs.readFile(resolveSafeUploadPath(file.path), 'utf-8');
@@ -371,28 +376,60 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
       const customTitle =
         files.length === 1 && req.body.title ? String(req.body.title).trim() : file.originalname.replace(/\.[^/.]+$/, '');
 
-      insertDoc.run(
-        docId,
-        subjectId,
-        section,
-        finalCategory,
-        customTitle,
-        file.originalname,
-        file.path,
-        file.mimetype,
-        file.size,
-        pageCount,
-        finalYear,
-        finalSession,
-        finalPaper,
-        finalVariant,
-        linkedKey
-      );
+      db.exec('BEGIN');
+      try {
+        insertDoc.run(
+          docId,
+          subjectId,
+          section,
+          finalCategory,
+          customTitle,
+          file.originalname,
+          file.path,
+          file.mimetype,
+          file.size,
+          pageCount,
+          finalYear,
+          finalSession,
+          finalPaper,
+          finalVariant,
+          linkedKey
+        );
 
-      for (const p of pages) {
-        if (p.text) {
-          insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+        for (const p of pages) {
+          if (p.text) {
+            insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+          }
         }
+        db.exec('COMMIT');
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
+      }
+
+      if (isPdf && hasRemaining) {
+        const filePath = file.path;
+        setImmediate(() => {
+          extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
+            const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
+            if (!stillExists) return false;
+            db.exec('BEGIN');
+            try {
+              for (const p of batch) {
+                if (p.text) {
+                  insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+                }
+              }
+              db.exec('COMMIT');
+            } catch {
+              db.exec('ROLLBACK');
+              return false;
+            }
+            return true;
+          }).catch(() => {
+            // ignore background indexing errors on deleted/malformed PDFs
+          });
+        });
       }
 
       createdDocs.push(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
@@ -1808,15 +1845,19 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
       const bookId = crypto.randomUUID();
       let pageCount = 0;
       let pages: { pageNumber: number; text: string }[] = [];
+      let hasRemaining = false;
+      const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
 
-      if (file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')) {
+      if (isPdf) {
         try {
-          const extracted = await extractPdfPages(file.path);
+          const extracted = await extractPdfInitialPages(file.path, 25);
           pageCount = extracted.pageCount;
           pages = extracted.pages;
+          hasRemaining = extracted.hasRemaining;
         } catch {
           pageCount = 0;
           pages = [];
+          hasRemaining = false;
         }
       } else if (file.mimetype.startsWith('text/')) {
         const txt = await fs.readFile(resolveSafeUploadPath(file.path), 'utf-8');
@@ -1827,12 +1868,44 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
       const title =
         files.length === 1 && req.body.title ? String(req.body.title).trim() : file.originalname.replace(/\.[^/.]+$/, '');
 
-      insertBook.run(bookId, title, file.originalname, file.path, file.mimetype, file.size, pageCount);
+      db.exec('BEGIN');
+      try {
+        insertBook.run(bookId, title, file.originalname, file.path, file.mimetype, file.size, pageCount);
 
-      for (const p of pages) {
-        if (p.text) {
-          insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+        for (const p of pages) {
+          if (p.text) {
+            insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+          }
         }
+        db.exec('COMMIT');
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
+      }
+
+      if (isPdf && hasRemaining) {
+        const filePath = file.path;
+        setImmediate(() => {
+          extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
+            const stillExists = db.prepare('SELECT id FROM vocab_books WHERE id = ?').get(bookId);
+            if (!stillExists) return false;
+            db.exec('BEGIN');
+            try {
+              for (const p of batch) {
+                if (p.text) {
+                  insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+                }
+              }
+              db.exec('COMMIT');
+            } catch {
+              db.exec('ROLLBACK');
+              return false;
+            }
+            return true;
+          }).catch(() => {
+            // ignore background indexing errors
+          });
+        });
       }
 
       createdBooks.push({

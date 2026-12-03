@@ -46,8 +46,8 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   const [documents, setDocuments] = useState<StudyDocument[]>([]);
   const [syllabusTopics, setSyllabusTopics] = useState<SyllabusTopic[]>([]);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [analyzingSyllabus, setAnalyzingSyllabus] = useState(false);
+  const [uploadingSections, setUploadingSections] = useState<Record<string, boolean>>({});
+  const [analyzingBySubject, setAnalyzingBySubject] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -100,13 +100,20 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     loadWorkspaceData();
   }, [loadWorkspaceData]);
 
+  const isUploadingSection = (sec: 'library' | 'syllabus' | 'past_paper' | 'extra') =>
+    Boolean(uploadingSections[`${subject.id}:${sec}`]);
+  const analyzingSyllabus = Boolean(analyzingBySubject[subject.id]);
+
   const handleFileUpload = async (
     files: FileList | null,
     section: 'library' | 'syllabus' | 'past_paper' | 'extra',
-    extraFields: Record<string, string> = {}
+    extraFields: Record<string, string> = {},
+    inputEl?: HTMLInputElement | null
   ) => {
     if (!files || files.length === 0) return;
-    setUploading(true);
+    const targetSubjectId = subject.id;
+    const uploadKey = `${targetSubjectId}:${section}`;
+    setUploadingSections((prev) => ({ ...prev, [uploadKey]: true }));
     setError('');
     try {
       const formData = new FormData();
@@ -114,7 +121,7 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
       formData.append('section', section);
       Object.entries(extraFields).forEach(([k, v]) => formData.append(k, v));
 
-      await apiFetch<StudyDocument[]>(`/api/subjects/${subject.id}/documents/upload`, {
+      await apiFetch<StudyDocument[]>(`/api/subjects/${targetSubjectId}/documents/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -123,17 +130,24 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setUploading(false);
+      if (inputEl) inputEl.value = '';
+      setUploadingSections((prev) => {
+        const next = { ...prev };
+        delete next[uploadKey];
+        return next;
+      });
     }
   };
 
   const handleAddUrlResource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!extraUrlTitle.trim() || !extraUrl.trim()) return;
-    setUploading(true);
+    const targetSubjectId = subject.id;
+    const uploadKey = `${targetSubjectId}:extra`;
+    setUploadingSections((prev) => ({ ...prev, [uploadKey]: true }));
     setError('');
     try {
-      await apiFetch(`/api/subjects/${subject.id}/documents/url`, {
+      await apiFetch(`/api/subjects/${targetSubjectId}/documents/url`, {
         method: 'POST',
         body: JSON.stringify({
           title: extraUrlTitle.trim(),
@@ -150,7 +164,11 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setUploading(false);
+      setUploadingSections((prev) => {
+        const next = { ...prev };
+        delete next[uploadKey];
+        return next;
+      });
     }
   };
 
@@ -165,10 +183,11 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   };
 
   const handleAnalyzeSyllabus = async (docId?: string) => {
-    setAnalyzingSyllabus(true);
+    const targetSubjectId = subject.id;
+    setAnalyzingBySubject((prev) => ({ ...prev, [targetSubjectId]: true }));
     setError('');
     try {
-      const topics = await apiFetch<SyllabusTopic[]>(`/api/subjects/${subject.id}/syllabus/analyze`, {
+      const topics = await apiFetch<SyllabusTopic[]>(`/api/subjects/${targetSubjectId}/syllabus/analyze`, {
         method: 'POST',
         body: JSON.stringify({ documentId: docId }),
       });
@@ -178,7 +197,11 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setAnalyzingSyllabus(false);
+      setAnalyzingBySubject((prev) => {
+        const next = { ...prev };
+        delete next[targetSubjectId];
+        return next;
+      });
     }
   };
 
@@ -327,13 +350,13 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </div>
 
                 <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {uploading ? (
+                  {isUploadingSection('library') ? (
                     <Loader2 className="w-6 h-6 animate-spin text-teal-700 mb-2" />
                   ) : (
                     <Upload className="w-6 h-6 text-slate-400 mb-2" />
                   )}
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {uploading ? 'Uploading & Indexing PDF…' : 'Select PDF or Text Files'}
+                    {isUploadingSection('library') ? 'Uploading & Indexing PDF…' : 'Select PDF or Text Files'}
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                     Multiple files supported · Max 50 MB each
@@ -342,8 +365,8 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                     type="file"
                     multiple
                     accept=".pdf,.txt,.md"
-                    disabled={uploading}
-                    onChange={(e) => handleFileUpload(e.target.files, 'library', { category: libCategory })}
+                    disabled={isUploadingSection('library')}
+                    onChange={(e) => handleFileUpload(e.target.files, 'library', { category: libCategory }, e.currentTarget)}
                     className="hidden"
                   />
                 </label>
@@ -442,19 +465,19 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </p>
 
                 <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-5 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {uploading ? (
+                  {isUploadingSection('syllabus') ? (
                     <Loader2 className="w-5 h-5 animate-spin text-teal-700 mb-1.5" />
                   ) : (
                     <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
                   )}
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {uploading ? 'Uploading Syllabus…' : 'Upload Official Syllabus PDF'}
+                    {isUploadingSection('syllabus') ? 'Uploading Syllabus…' : 'Upload Official Syllabus PDF'}
                   </span>
                   <input
                     type="file"
                     accept=".pdf"
-                    disabled={uploading}
-                    onChange={(e) => handleFileUpload(e.target.files, 'syllabus', { category: 'Syllabus' })}
+                    disabled={isUploadingSection('syllabus')}
+                    onChange={(e) => handleFileUpload(e.target.files, 'syllabus', { category: 'Syllabus' }, e.currentTarget)}
                     className="hidden"
                   />
                 </label>
@@ -686,24 +709,29 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </div>
 
                 <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg py-3.5 px-4 cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {uploading ? <Loader2 className="w-4 h-4 animate-spin text-teal-700" /> : <Upload className="w-4 h-4 text-slate-500" />}
+                  {isUploadingSection('past_paper') ? <Loader2 className="w-4 h-4 animate-spin text-teal-700" /> : <Upload className="w-4 h-4 text-slate-500" />}
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {uploading ? 'Uploading & Indexing PDFs…' : `Upload Multiple PDFs into ${selectedYear}`}
+                    {isUploadingSection('past_paper') ? 'Uploading & Indexing PDFs…' : `Upload Multiple PDFs into ${selectedYear}`}
                   </span>
                   <input
                     type="file"
                     multiple
                     accept=".pdf"
-                    disabled={uploading}
+                    disabled={isUploadingSection('past_paper')}
                     onChange={(e) =>
-                      handleFileUpload(e.target.files, 'past_paper', {
-                        year: autoParseCambridge ? '' : selectedYear,
-                        category: autoParseCambridge ? '' : ppCategory,
-                        session: autoParseCambridge ? '' : ppSession,
-                        paper_number: autoParseCambridge ? '' : ppPaperNumber,
-                        variant: autoParseCambridge ? '' : ppVariant,
-                        autoParseCambridge: String(autoParseCambridge),
-                      })
+                      handleFileUpload(
+                        e.target.files,
+                        'past_paper',
+                        {
+                          year: autoParseCambridge ? '' : selectedYear,
+                          category: autoParseCambridge ? '' : ppCategory,
+                          session: autoParseCambridge ? '' : ppSession,
+                          paper_number: autoParseCambridge ? '' : ppPaperNumber,
+                          variant: autoParseCambridge ? '' : ppVariant,
+                          autoParseCambridge: String(autoParseCambridge),
+                        },
+                        e.currentTarget
+                      )
                     }
                     className="hidden"
                   />
@@ -852,16 +880,16 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
 
                 {extraMode === 'file' ? (
                   <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                    {uploading ? <Loader2 className="w-5 h-5 animate-spin text-teal-700 mb-2" /> : <Upload className="w-5 h-5 text-slate-400 mb-2" />}
+                    {isUploadingSection('extra') ? <Loader2 className="w-5 h-5 animate-spin text-teal-700 mb-2" /> : <Upload className="w-5 h-5 text-slate-400 mb-2" />}
                     <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                      Upload Articles, Books or Publications
+                      {isUploadingSection('extra') ? 'Uploading Resource…' : 'Upload Articles, Books or Publications'}
                     </span>
                     <input
                       type="file"
                       multiple
                       accept=".pdf,.txt,.md"
-                      disabled={uploading}
-                      onChange={(e) => handleFileUpload(e.target.files, 'extra', { category: extraCategory })}
+                      disabled={isUploadingSection('extra')}
+                      onChange={(e) => handleFileUpload(e.target.files, 'extra', { category: extraCategory }, e.currentTarget)}
                       className="hidden"
                     />
                   </label>
@@ -892,11 +920,11 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                     />
                     <button
                       type="submit"
-                      disabled={uploading}
+                      disabled={isUploadingSection('extra')}
                       className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Save Website Resource
+                      {isUploadingSection('extra') ? 'Saving Link…' : 'Save Website Resource'}
                     </button>
                   </form>
                 )}
