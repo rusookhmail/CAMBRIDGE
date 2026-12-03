@@ -4,6 +4,7 @@ export interface BackupStatusPayload {
   dataDir: string;
   persistentConfigured: boolean;
   cloudSyncConfigured: boolean;
+  cloudProvider?: 'supabase' | 'github' | null;
   isRender: boolean;
   instanceId: string;
   isEmpty: boolean;

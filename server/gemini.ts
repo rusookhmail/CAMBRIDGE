@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { GoogleGenAI, Type, type GenerateContentResponse } from '@google/genai';
+import { ensureUploadFileAvailable } from './backup.ts';
 import { db } from './db.ts';
-import { resolveSafeUploadPath } from './pdf.ts';
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -62,7 +62,7 @@ async function buildDocumentPart(documentId: string, maxTextChars = 65000) {
   }
 
   if (doc.file_path && doc.mime_type === 'application/pdf' && doc.file_size <= 14 * 1024 * 1024) {
-    const safePath = resolveSafeUploadPath(doc.file_path);
+    const safePath = await ensureUploadFileAvailable(doc.file_path);
     const buffer = await fs.readFile(safePath);
     return {
       doc,
@@ -910,7 +910,7 @@ For each extracted word:
   if (textChunk.trim().length >= 150) {
     parts.push({ text: textChunk });
   } else if (params.mimeType === 'application/pdf' && params.fileSize <= 14 * 1024 * 1024) {
-    const safePath = resolveSafeUploadPath(params.filePath);
+    const safePath = await ensureUploadFileAvailable(params.filePath);
     const buf = await fs.readFile(safePath);
     parts.push({
       inlineData: {

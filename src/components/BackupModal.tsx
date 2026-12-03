@@ -6,12 +6,11 @@ import {
   HardDrive,
   Loader2,
   RotateCcw,
-  ShieldCheck,
   Upload,
   X,
 } from 'lucide-react';
-import { apiFetch, formatBytes } from '../utils/api';
-import { BackupStatusPayload, readVaultSnapshot } from '../utils/browserVault';
+import { apiFetch } from '../utils/api';
+import { BackupStatusPayload } from '../utils/browserVault';
 
 interface BackupModalProps {
   open: boolean;
@@ -21,7 +20,6 @@ interface BackupModalProps {
 
 export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onRestored }) => {
   const [status, setStatus] = useState<BackupStatusPayload | null>(null);
-  const [vaultInfo, setVaultInfo] = useState<{ updatedAt: number; size: number } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -32,15 +30,6 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
     setMessage(null);
     apiFetch<BackupStatusPayload>('/api/backup/status')
       .then(setStatus)
-      .catch(() => undefined);
-    readVaultSnapshot()
-      .then((snap) => {
-        if (snap) {
-          setVaultInfo({ updatedAt: snap.updatedAt, size: snap.zipBlob.size });
-        } else {
-          setVaultInfo(null);
-        }
-      })
       .catch(() => undefined);
   }, [open]);
 
@@ -102,6 +91,13 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
     }
   };
 
+  const providerLabel =
+    status?.cloudProvider === 'github'
+      ? 'Connected via Private GitHub Repo'
+      : status?.cloudProvider === 'supabase'
+      ? 'Connected via Supabase Storage'
+      : 'Not Configured';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
       <div className="w-full max-w-lg bg-[#F9FBFD] dark:bg-[#101722] border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden">
@@ -112,10 +108,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                Auto-Persistence &amp; Backups
+                Cloud Storage &amp; Backups
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Automatic protection against Render container resets
+                Per-file cloud persistence across Render redeploys
               </p>
             </div>
           </div>
@@ -129,44 +125,41 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
         </div>
 
         <div className="p-6 space-y-4">
-          <div className="space-y-2.5">
-            <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/25 border border-teal-200/80 dark:border-teal-900/60 text-xs space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-teal-800 dark:text-teal-300">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Browser Auto-Vault (Zero-Config Active)
-                </span>
-                {vaultInfo && (
-                  <span className="font-mono text-[11px] text-teal-700 dark:text-teal-400">
-                    {formatBytes(vaultInfo.size)} cached
-                  </span>
-                )}
-              </div>
+          <div className="p-3.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                <Cloud className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                Automatic Cloud Sync
+              </span>
+              <span
+                className={`font-mono text-[11px] ${
+                  status?.cloudSyncConfigured
+                    ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {providerLabel}
+              </span>
+            </div>
+            {status?.cloudSyncConfigured ? (
               <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                This browser automatically keeps a local mirror of your uploaded PDFs and study data. If Render wipes on a push, opening CambridgeAI automatically restores everything.
+                Every PDF and note is saved automatically to your external storage and restored on server startup without using extra container memory.
               </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
-                  <Cloud className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                  Free Cloud Auto-Sync (Cross-Device)
-                </span>
-                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  {status?.cloudSyncConfigured ? 'Connected' : 'Optional'}
-                </span>
+            ) : (
+              <div className="text-slate-600 dark:text-slate-400 leading-relaxed space-y-1.5">
+                <p>Connect either free option in Render Environment Variables so uploads never vanish:</p>
+                <p>
+                  <strong>GitHub Private Repo:</strong> set{' '}
+                  <code className="font-mono text-teal-700 dark:text-teal-300">GITHUB_STORAGE_REPO</code> &amp;{' '}
+                  <code className="font-mono text-teal-700 dark:text-teal-300">GITHUB_STORAGE_TOKEN</code>
+                </p>
+                <p>
+                  <strong>Supabase (1 GB free):</strong> set{' '}
+                  <code className="font-mono text-teal-700 dark:text-teal-300">SUPABASE_URL</code> &amp;{' '}
+                  <code className="font-mono text-teal-700 dark:text-teal-300">SUPABASE_SERVICE_KEY</code>
+                </p>
               </div>
-              {status?.cloudSyncConfigured ? (
-                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Changes sync automatically to your free Supabase Storage bucket and restore automatically on server startup across any device.
-                </p>
-              ) : (
-                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                  For cross-device automatic sync on Render Free tier (no credit card), add <code className="font-mono text-teal-700 dark:text-teal-300">SUPABASE_URL</code> and <code className="font-mono text-teal-700 dark:text-teal-300">SUPABASE_SERVICE_KEY</code> in Render Environment Variables.
-                </p>
-              )}
-            </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -180,7 +173,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
                 Export Backup (.zip)
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Download a portable file copy anytime.
+                Download a portable archive anytime.
               </p>
             </button>
 

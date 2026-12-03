@@ -7,9 +7,12 @@ import express from 'express';
 import multer from 'multer';
 import {
   createWorkspaceZip,
+  deleteCloudUploadFile,
+  ensureUploadFileAvailable,
   restoreFromCloudIfNeeded,
   restoreWorkspaceFromZip,
   scheduleCloudSync,
+  syncUploadFileToCloud,
 } from './server/backup.ts';
 import { db, getStorageSummary, UPLOAD_ROOT } from './server/db.ts';
 import {
@@ -461,6 +464,7 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
         });
       }
 
+      void syncUploadFileToCloud(file.path);
       createdDocs.push(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
     }
 
@@ -555,8 +559,7 @@ app.get('/api/documents/:docId/file', async (req, res) => {
       res.status(404).json({ error: 'File not found' });
       return;
     }
-    const safePath = resolveSafeUploadPath(doc.file_path);
-    await fs.access(safePath);
+    const safePath = await ensureUploadFileAvailable(doc.file_path);
     res.setHeader('Content-Type', doc.mime_type || 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.filename || 'document.pdf')}"`);
     res.sendFile(safePath);
@@ -593,6 +596,7 @@ app.delete('/api/documents/:docId', async (req, res) => {
       } catch {
         // File already missing on disk
       }
+      void deleteCloudUploadFile(doc.file_path);
     }
     res.json({ deleted: true });
   } catch (err) {
@@ -2046,6 +2050,7 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
         });
       }
 
+      void syncUploadFileToCloud(file.path);
       createdBooks.push({
         ...(db.prepare('SELECT * FROM vocab_books WHERE id = ?').get(bookId) as Record<string, unknown>),
         word_count: 0,
@@ -2067,8 +2072,7 @@ app.get('/api/vocab/books/:bookId/file', async (req, res) => {
       res.status(404).json({ error: 'Vocabulary book not found' });
       return;
     }
-    const safePath = resolveSafeUploadPath(book.file_path);
-    await fs.access(safePath);
+    const safePath = await ensureUploadFileAvailable(book.file_path);
     res.setHeader('Content-Type', book.mime_type || 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(book.filename)}"`);
     res.sendFile(safePath);
@@ -2182,6 +2186,7 @@ app.delete('/api/vocab/books/:bookId', async (req, res) => {
     } catch {
       // ignore if missing
     }
+    void deleteCloudUploadFile(book.file_path);
     res.json({ deleted: true });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
@@ -2952,6 +2957,10 @@ app.post('/api/backup/restore', backupUpload.single('backup'), async (req, res) 
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  res.status(400).json({ error: err.message || 'Request error' });
 });
 
 async function startServer() {

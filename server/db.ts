@@ -394,13 +394,18 @@ export function isWorkspaceEmpty(): boolean {
 export function getStorageSummary() {
   const defaultLocal = path.resolve(process.cwd(), 'data');
   const persistentConfigured = DATA_DIR !== defaultLocal;
-  const cloudSyncConfigured = Boolean(
+  const hasSupabase = Boolean(
     process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_KEY?.trim()
   );
+  const hasGithub = Boolean(
+    process.env.GITHUB_STORAGE_REPO?.trim() && process.env.GITHUB_STORAGE_TOKEN?.trim()
+  );
+  const cloudProvider = hasSupabase ? 'supabase' : hasGithub ? 'github' : null;
   return {
     dataDir: DATA_DIR,
     persistentConfigured,
-    cloudSyncConfigured,
+    cloudSyncConfigured: cloudProvider !== null,
+    cloudProvider,
     isRender: Boolean(process.env.RENDER),
     instanceId: getWorkspaceInstanceId(),
     isEmpty: isWorkspaceEmpty(),

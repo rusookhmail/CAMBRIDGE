@@ -18,8 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardSummary, StudyDocument, Subject } from './types';
-import { apiFetch, onApiMutation } from './utils/api';
-import { checkAndAutoRestoreFromVault, scheduleBrowserVaultMirror } from './utils/browserVault';
+import { apiFetch } from './utils/api';
 import { BackupModal } from './components/BackupModal';
 import { DocumentViewerModal } from './components/DocumentViewerModal';
 import { FocusStudioView, SidebarFocusWidget, useFocusTimer } from './components/FocusTimerWidget';
@@ -50,8 +49,6 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
-  const [autoRestoring, setAutoRestoring] = useState(false);
-  const [autoRestoreNotice, setAutoRestoreNotice] = useState<string | null>(null);
   const [viewingDocument, setViewingDocument] = useState<StudyDocument | null>(null);
 
   useEffect(() => {
@@ -69,7 +66,6 @@ export default function App() {
     try {
       const data = await apiFetch<DashboardSummary>('/api/dashboard');
       setSummary(data);
-      scheduleBrowserVaultMirror(2500);
     } catch {
       // handled gracefully
     } finally {
@@ -78,30 +74,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return onApiMutation(() => {
-      scheduleBrowserVaultMirror(3000);
-    });
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setAutoRestoring(true);
-      const result = await checkAndAutoRestoreFromVault();
-      if (!active) return;
-      setAutoRestoring(false);
-      if (result.restored) {
-        setAutoRestoreNotice(
-          `Restored ${result.documents ?? 0} resources, ${result.notes ?? 0} notes, and ${result.restoredFiles ?? 0} uploaded files automatically after redeploy.`
-        );
-        await loadDashboard();
-        return;
-      }
-      await loadDashboard();
-    })();
-    return () => {
-      active = false;
-    };
+    loadDashboard();
   }, [loadDashboard]);
 
   // Keyboard shortcut Cmd/Ctrl+K for global search
@@ -418,23 +391,9 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8">
-          {autoRestoreNotice && (
-            <div className="max-w-7xl mx-auto mb-5 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3">
-              <span>{autoRestoreNotice}</span>
-              <button
-                onClick={() => setAutoRestoreNotice(null)}
-                className="p-1 rounded-md hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50"
-                aria-label="Dismiss restore notice"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-          {(loading && !summary) || autoRestoring ? (
+          {loading && !summary ? (
             <div className="max-w-7xl mx-auto py-20 text-center text-sm text-slate-500">
-              {autoRestoring
-                ? 'Restoring your saved resources and study progress…'
-                : 'Loading your Cambridge AS Level workspace…'}
+              Loading your Cambridge AS Level workspace…
             </div>
           ) : (
             <>

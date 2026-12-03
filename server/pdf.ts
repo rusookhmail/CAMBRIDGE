@@ -128,9 +128,10 @@ export async function extractPdfPageRangeBatched(
       if (batch.length >= batchSize || i === pageCount) {
         const shouldContinue = await onBatch(batch);
         batch = [];
+        await pdfDoc.cleanup().catch(() => undefined);
         if (!shouldContinue) break;
         // Yield back to the event loop between batches so API traffic stays responsive
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 25));
       }
     }
   } finally {
