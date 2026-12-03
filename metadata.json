@@ -1,0 +1,6 @@
+{
+  "name": "Cantabrigia AS Study",
+  "description": "Personal Cambridge International AS Level study workspace for Economics (9708), Islamic Studies (9488), and Thinking Skills (9694), powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

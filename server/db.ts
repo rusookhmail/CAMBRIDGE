@@ -1,0 +1,305 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const UPLOAD_ROOT = path.resolve(DATA_DIR, 'uploads');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
+
+export const db = new DatabaseSync(path.join(DATA_DIR, 'study.db'));
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    accent_color TEXT NOT NULL,
+    image_path TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    section TEXT NOT NULL,
+    category TEXT NOT NULL,
+    title TEXT NOT NULL,
+    filename TEXT,
+    file_path TEXT,
+    mime_type TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER NOT NULL DEFAULT 0,
+    url TEXT,
+    year TEXT,
+    session TEXT,
+    paper_number TEXT,
+    variant TEXT,
+    linked_paper_key TEXT,
+    summary TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS document_pages (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    page_number INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_doc_pages_doc_id ON document_pages(document_id);
+
+  CREATE TABLE IF NOT EXISTS syllabus_topics (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    document_id TEXT,
+    topic_code TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    subtopics_json TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS essay_sessions (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    syllabus_topic TEXT NOT NULL DEFAULT '',
+    question_text TEXT NOT NULL,
+    year TEXT NOT NULL DEFAULT '',
+    session TEXT NOT NULL DEFAULT '',
+    paper_number TEXT NOT NULL DEFAULT '',
+    variant TEXT NOT NULL DEFAULT '',
+    marks INTEGER NOT NULL DEFAULT 0,
+    source_qp_doc_id TEXT,
+    source_ms_doc_id TEXT,
+    source_er_doc_id TEXT,
+    mark_scheme_extract TEXT NOT NULL DEFAULT '',
+    examiner_report_extract TEXT NOT NULL DEFAULT '',
+    understanding_json TEXT,
+    research_plan_json TEXT,
+    outline_json TEXT,
+    draft_blocks_json TEXT NOT NULL DEFAULT '[]',
+    draft_history_json TEXT NOT NULL DEFAULT '[]',
+    review_json TEXT,
+    related_questions_json TEXT,
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT,
+    topic TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'Personal Note',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS playlists (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS lectures (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    playlist_id TEXT,
+    title TEXT NOT NULL,
+    youtube_url TEXT NOT NULL,
+    youtube_id TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    ai_summary TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS explorations (
+    id TEXT PRIMARY KEY,
+    topic_area TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT,
+    content TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT,
+    context_label TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS focus_sessions (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT,
+    duration_minutes INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT 'Study Session',
+    completed_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS iq_game_scores (
+    id TEXT PRIMARY KEY,
+    game_id TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    max_score INTEGER NOT NULL,
+    level_reached INTEGER NOT NULL DEFAULT 1,
+    accuracy INTEGER NOT NULL DEFAULT 0,
+    details TEXT NOT NULL DEFAULT '',
+    played_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS vocab_books (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    mime_type TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER NOT NULL DEFAULT 0,
+    extracted_up_to_page INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS vocab_book_pages (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    page_number INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    FOREIGN KEY (book_id) REFERENCES vocab_books(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_vocab_pages_book_id ON vocab_book_pages(book_id);
+
+  CREATE TABLE IF NOT EXISTS vocab_words (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    word TEXT NOT NULL,
+    part_of_speech TEXT NOT NULL DEFAULT '',
+    pronunciation TEXT NOT NULL DEFAULT '',
+    meaning TEXT NOT NULL,
+    memory_hook TEXT NOT NULL DEFAULT '',
+    example_sentence TEXT NOT NULL DEFAULT '',
+    as_level_context TEXT NOT NULL DEFAULT '',
+    synonyms_json TEXT NOT NULL DEFAULT '[]',
+    source_page INTEGER,
+    mastery_status TEXT NOT NULL DEFAULT 'new',
+    times_practised INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (book_id) REFERENCES vocab_books(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS exam_schedules (
+    subject_id TEXT PRIMARY KEY,
+    exam_date TEXT NOT NULL,
+    paper_label TEXT NOT NULL DEFAULT 'All AS Level Papers',
+    target_grade TEXT NOT NULL DEFAULT 'A',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS study_plans (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    hours_per_week INTEGER NOT NULL DEFAULT 15,
+    summary TEXT NOT NULL DEFAULT '',
+    strategy_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS study_plan_items (
+    id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    month_key TEXT NOT NULL,
+    month_label TEXT NOT NULL,
+    milestone_focus TEXT NOT NULL DEFAULT '',
+    subject_id TEXT NOT NULL,
+    syllabus_topic_code TEXT NOT NULL DEFAULT '',
+    topic_title TEXT NOT NULL,
+    subtopics_json TEXT NOT NULL DEFAULT '[]',
+    study_focus TEXT NOT NULL DEFAULT '',
+    past_paper_practice TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'core',
+    completed INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (plan_id) REFERENCES study_plans(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_plan_items_plan_id ON study_plan_items(plan_id);
+
+  CREATE TABLE IF NOT EXISTS study_planner_messages (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    illustrated_months_json TEXT NOT NULL DEFAULT '[]',
+    plan_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+const ensureColumn = (table: string, column: string, definition: string) => {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+};
+
+ensureColumn('notes', 'illustrated_note_json', 'TEXT');
+ensureColumn('documents', 'illustrated_note_json', 'TEXT');
+
+// Seed the three core Cambridge International AS Level subjects if missing
+const seedSubject = db.prepare(`
+  INSERT OR IGNORE INTO subjects (id, code, name, description, accent_color, image_path)
+  VALUES (?, ?, ?, ?, ?, ?)
+`);
+
+seedSubject.run(
+  'economics',
+  '9708',
+  'Economics',
+  'Cambridge International AS Level Economics (9708): Microeconomics, price systems, market failure, macroeconomic policy, and international trade.',
+  '#0F766E',
+  '/src/assets/images/subject_economics_editorial_1796139301222.jpg'
+);
+
+seedSubject.run(
+  'islamic-studies',
+  '9488',
+  'Islamic Studies',
+  'Cambridge International AS Level Islamic Studies (9488): Qur’anic studies, Hadith & Sunnah, early Islamic history, jurisprudence, and theological foundations.',
+  '#B45309',
+  '/src/assets/images/subject_islamic_studies_editorial_1796139302628.jpg'
+);
+
+seedSubject.run(
+  'thinking-skills',
+  '9694',
+  'Thinking Skills',
+  'Cambridge International AS Level Thinking Skills (9694): Problem solving, spatial and numerical reasoning, critical analysis, argument evaluation, and reasoning.',
+  '#3730A3',
+  '/src/assets/images/subject_thinking_skills_editorial_1796139302427.jpg'
+);
