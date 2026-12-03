@@ -122,7 +122,8 @@ export async function extractPdfPageRangeBatched(
   filePath: string,
   startPage: number,
   batchSize = 40,
-  onBatch: (pages: ExtractedPdfPage[]) => boolean | Promise<boolean>
+  onBatch: (pages: ExtractedPdfPage[]) => boolean | Promise<boolean>,
+  maxPage = Number.POSITIVE_INFINITY
 ): Promise<void> {
   const safePath = resolveSafeUploadPath(filePath);
   const buffer = await fs.readFile(safePath);
@@ -131,7 +132,7 @@ export async function extractPdfPageRangeBatched(
   const loadingTask = await openPdfDocument(data);
   const pdfDoc = await loadingTask.promise;
   try {
-    const pageCount = pdfDoc.numPages;
+    const pageCount = Math.min(pdfDoc.numPages, maxPage);
     let batch: ExtractedPdfPage[] = [];
     for (let i = startPage; i <= pageCount; i++) {
       batch.push(await readPageText(pdfDoc, i));

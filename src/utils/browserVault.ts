@@ -5,6 +5,11 @@ export interface BackupStatusPayload {
   persistentConfigured: boolean;
   cloudSyncConfigured: boolean;
   cloudProvider?: 'supabase' | 'github' | null;
+  cloudTarget?: string | null;
+  sameRepoWarning?: boolean;
+  lastAttemptAt?: string | null;
+  lastSuccessAt?: string | null;
+  lastError?: string | null;
   isRender: boolean;
   instanceId: string;
   isEmpty: boolean;

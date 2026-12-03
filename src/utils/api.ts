@@ -7,6 +7,14 @@ export function onApiMutation(listener: () => void): () => void {
   };
 }
 
+let lastCloudSyncError: string | null = null;
+
+export function consumeLastCloudSyncError(): string | null {
+  const err = lastCloudSyncError;
+  lastCloudSyncError = null;
+  return err;
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -15,6 +23,9 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
       ...(options?.headers || {}),
     },
   });
+
+  const syncHeader = res.headers.get('X-Cloud-Sync-Error');
+  lastCloudSyncError = syncHeader ? syncHeader.trim() : null;
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

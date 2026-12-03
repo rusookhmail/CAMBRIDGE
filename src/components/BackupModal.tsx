@@ -22,6 +22,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
   const [status, setStatus] = useState<BackupStatusPayload | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -34,6 +35,28 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
   }, [open]);
 
   if (!open) return null;
+
+  const handleTestAndSync = async () => {
+    setSyncing(true);
+    setMessage(null);
+    try {
+      const res = await apiFetch<
+        BackupStatusPayload & { ok: boolean; error: string | null; syncedFiles: number; totalLocalFiles: number }
+      >('/api/backup/sync', { method: 'POST' });
+      const updated = await apiFetch<BackupStatusPayload>('/api/backup/status').catch(() => null);
+      if (updated) setStatus(updated);
+      setMessage({
+        type: 'success',
+        text: `Cloud sync verified (${res.syncedFiles}/${res.totalLocalFiles} files + database synced).`,
+      });
+    } catch (err) {
+      const updated = await apiFetch<BackupStatusPayload>('/api/backup/status').catch(() => null);
+      if (updated) setStatus(updated);
+      setMessage({ type: 'error', text: (err as Error).message });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleDownloadBackup = async () => {
     setDownloading(true);
@@ -93,9 +116,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
 
   const providerLabel =
     status?.cloudProvider === 'github'
-      ? 'Connected via Private GitHub Repo'
+      ? 'GitHub Repo'
       : status?.cloudProvider === 'supabase'
-      ? 'Connected via Supabase Storage'
+      ? 'Supabase Storage'
       : 'Not Configured';
 
   return (
@@ -133,7 +156,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
               </span>
               <span
                 className={`font-mono text-[11px] ${
-                  status?.cloudSyncConfigured
+                  status?.lastError
+                    ? 'text-red-600 dark:text-red-400 font-semibold'
+                    : status?.cloudSyncConfigured
                     ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
@@ -142,9 +167,30 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onResto
               </span>
             </div>
             {status?.cloudSyncConfigured ? (
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                Every PDF and note is saved automatically to your external storage and restored on server startup without using extra container memory.
-              </p>
+              <div className="space-y-2">
+                {status.cloudTarget && (
+                  <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-all">
+                    Target: {status.cloudTarget}
+                  </p>
+                )}
+                {status.lastError ? (
+                  <p className="text-red-600 dark:text-red-400 leading-relaxed">
+                    Last sync failed: {status.lastError}
+                  </p>
+                ) : (
+                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Every PDF and note is saved automatically to your external storage before uploads complete.
+                  </p>
+                )}
+                <button
+                  onClick={handleTestAndSync}
+                  disabled={syncing || downloading || restoring}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 text-[11px] font-semibold transition-colors disabled:opacity-60"
+                >
+                  {syncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Cloud className="w-3 h-3" />}
+                  {syncing ? 'Syncing…' : 'Test & Sync Now'}
+                </button>
+              </div>
             ) : (
               <div className="text-slate-600 dark:text-slate-400 leading-relaxed space-y-1.5">
                 <p>Connect either free option in Render Environment Variables so uploads never vanish:</p>

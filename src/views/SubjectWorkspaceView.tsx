@@ -20,7 +20,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { StudyDocument, Subject, SyllabusTopic } from '../types';
-import { apiFetch, formatBytes, formatDateShort, isPaperOneDocument, safeHref } from '../utils/api';
+import {
+  apiFetch,
+  consumeLastCloudSyncError,
+  formatBytes,
+  formatDateShort,
+  isPaperOneDocument,
+  safeHref,
+} from '../utils/api';
 import { McqPracticeModal } from '../components/McqPracticeModal';
 import { WorkspaceRoute } from './DashboardView';
 
@@ -128,8 +135,12 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
         method: 'POST',
         body: formData,
       });
+      const syncErr = consumeLastCloudSyncError();
       await loadWorkspaceData();
       onDataChanged();
+      if (syncErr) {
+        setError(`Saved locally, but cloud backup failed: ${syncErr}`);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {

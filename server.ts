@@ -9,9 +9,13 @@ import {
   createWorkspaceZip,
   deleteCloudUploadFile,
   ensureUploadFileAvailable,
+  getCloudSyncDiagnostics,
+  isCloudSyncEnabled,
   restoreFromCloudIfNeeded,
   restoreWorkspaceFromZip,
+  runCloudSyncNow,
   scheduleCloudSync,
+  syncAllWorkspaceToCloud,
   syncUploadFileToCloud,
 } from './server/backup.ts';
 import { db, getStorageSummary, UPLOAD_ROOT } from './server/db.ts';
@@ -63,11 +67,12 @@ function enqueueBackgroundPdfTask(task: () => Promise<void>) {
     .catch(() => undefined);
 }
 
-// Automatically mirror workspace changes to free external cloud storage when configured
+// Disable browser caching on API responses and mirror workspace changes to external cloud storage
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
     res.on('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (res.statusCode >= 200 && res.statusCode < 300 && !res.locals.cloudSynced) {
         scheduleCloudSync();
       }
     });
@@ -370,6 +375,8 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
     );
 
     const createdDocs: unknown[] = [];
+    const pendingBgTasks: (() => Promise<void>)[] = [];
+    const maxBgPage = process.env.RENDER ? 150 : 1000;
 
     for (const file of files) {
       const docId = crypto.randomUUID();
@@ -447,37 +454,58 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
       if (isPdf && hasRemaining) {
         const filePath = file.path;
-        enqueueBackgroundPdfTask(async () => {
+        pendingBgTasks.push(async () => {
           try {
-            await extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
-              const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
-              if (!stillExists) return false;
-              db.exec('BEGIN');
-              try {
-                for (const p of batch) {
-                  if (p.text) {
-                    insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+            await extractPdfPageRangeBatched(
+              filePath,
+              26,
+              40,
+              (batch) => {
+                const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
+                if (!stillExists) return false;
+                db.exec('BEGIN');
+                try {
+                  for (const p of batch) {
+                    if (p.text) {
+                      insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+                    }
                   }
+                  db.exec('COMMIT');
+                } catch {
+                  db.exec('ROLLBACK');
+                  return false;
                 }
-                db.exec('COMMIT');
-              } catch {
-                db.exec('ROLLBACK');
-                return false;
-              }
-              return true;
-            });
-            scheduleCloudSync();
+                return true;
+              },
+              maxBgPage
+            );
+            scheduleCloudSync(1000);
           } catch {
             // ignore background indexing errors on deleted/malformed PDFs
           }
         });
       }
 
-      void syncUploadFileToCloud(file.path);
+      if (isCloudSyncEnabled()) {
+        await syncUploadFileToCloud(file.path);
+      }
       createdDocs.push(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
     }
 
+    if (isCloudSyncEnabled()) {
+      res.locals.cloudSynced = true;
+      await runCloudSyncNow();
+      const syncErr = getCloudSyncDiagnostics().lastError;
+      if (syncErr) {
+        res.setHeader('X-Cloud-Sync-Error', syncErr);
+      }
+    }
+
     res.status(201).json(createdDocs);
+
+    for (const task of pendingBgTasks) {
+      enqueueBackgroundPdfTask(task);
+    }
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -605,7 +633,13 @@ app.delete('/api/documents/:docId', async (req, res) => {
       } catch {
         // File already missing on disk
       }
-      void deleteCloudUploadFile(doc.file_path);
+      if (isCloudSyncEnabled()) {
+        await deleteCloudUploadFile(doc.file_path);
+      }
+    }
+    if (isCloudSyncEnabled()) {
+      res.locals.cloudSynced = true;
+      await runCloudSyncNow();
     }
     res.json({ deleted: true });
   } catch (err) {
@@ -1987,6 +2021,8 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
     );
 
     const createdBooks: unknown[] = [];
+    const pendingBgTasks: (() => Promise<void>)[] = [];
+    const maxBgPage = process.env.RENDER ? 150 : 1000;
 
     for (const file of files) {
       const bookId = crypto.randomUUID();
@@ -2032,40 +2068,61 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
 
       if (isPdf && hasRemaining) {
         const filePath = file.path;
-        enqueueBackgroundPdfTask(async () => {
+        pendingBgTasks.push(async () => {
           try {
-            await extractPdfPageRangeBatched(filePath, 26, 40, (batch) => {
-              const stillExists = db.prepare('SELECT id FROM vocab_books WHERE id = ?').get(bookId);
-              if (!stillExists) return false;
-              db.exec('BEGIN');
-              try {
-                for (const p of batch) {
-                  if (p.text) {
-                    insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+            await extractPdfPageRangeBatched(
+              filePath,
+              26,
+              40,
+              (batch) => {
+                const stillExists = db.prepare('SELECT id FROM vocab_books WHERE id = ?').get(bookId);
+                if (!stillExists) return false;
+                db.exec('BEGIN');
+                try {
+                  for (const p of batch) {
+                    if (p.text) {
+                      insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.text);
+                    }
                   }
+                  db.exec('COMMIT');
+                } catch {
+                  db.exec('ROLLBACK');
+                  return false;
                 }
-                db.exec('COMMIT');
-              } catch {
-                db.exec('ROLLBACK');
-                return false;
-              }
-              return true;
-            });
-            scheduleCloudSync();
+                return true;
+              },
+              maxBgPage
+            );
+            scheduleCloudSync(1000);
           } catch {
             // ignore background indexing errors
           }
         });
       }
 
-      void syncUploadFileToCloud(file.path);
+      if (isCloudSyncEnabled()) {
+        await syncUploadFileToCloud(file.path);
+      }
       createdBooks.push({
         ...(db.prepare('SELECT * FROM vocab_books WHERE id = ?').get(bookId) as Record<string, unknown>),
         word_count: 0,
       });
     }
 
+    if (isCloudSyncEnabled()) {
+      res.locals.cloudSynced = true;
+      await runCloudSyncNow();
+      const syncErr = getCloudSyncDiagnostics().lastError;
+      if (syncErr) {
+        res.setHeader('X-Cloud-Sync-Error', syncErr);
+      }
+    }
+
     res.status(201).json(createdBooks);
+
+    for (const task of pendingBgTasks) {
+      enqueueBackgroundPdfTask(task);
+    }
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -2194,7 +2251,11 @@ app.delete('/api/vocab/books/:bookId', async (req, res) => {
     } catch {
       // ignore if missing
     }
-    void deleteCloudUploadFile(book.file_path);
+    if (isCloudSyncEnabled()) {
+      await deleteCloudUploadFile(book.file_path);
+      res.locals.cloudSynced = true;
+      await runCloudSyncNow();
+    }
     res.json({ deleted: true });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
@@ -2920,9 +2981,23 @@ app.get('/api/backup/status', (_req, res) => {
     const vocabCount = (db.prepare('SELECT COUNT(*) as c FROM vocab_books').get() as { c: number }).c;
     res.json({
       ...getStorageSummary(),
+      ...getCloudSyncDiagnostics(),
       documents: docCount,
       notes: noteCount,
       vocabBooks: vocabCount,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/backup/sync', async (_req, res) => {
+  try {
+    const result = await syncAllWorkspaceToCloud();
+    res.locals.cloudSynced = true;
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      ...getCloudSyncDiagnostics(),
     });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
