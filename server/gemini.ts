@@ -18,19 +18,64 @@ function getClient(): GoogleGenAI {
   });
 }
 
-async function callWithRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
+function isTransientGeminiError(err: unknown): boolean {
+  const status = (err as { status?: number; code?: number })?.status ?? (err as { code?: number })?.code;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+    msg
+  );
+}
+
+function formatGeminiError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
+    if (parsed?.error?.message) {
+      if (parsed.error.code === 503 || parsed.error.status === 'UNAVAILABLE') {
+        return new Error('AI service is temporarily busy (503). Please try again in a few seconds.');
+      }
+      if (parsed.error.code === 429 || parsed.error.status === 'RESOURCE_EXHAUSTED') {
+        return new Error('AI rate limit reached (429). Please wait a moment and try again.');
+      }
+      return new Error(parsed.error.message);
+    }
+  } catch {
+    // plain text error
+  }
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
+    return new Error('AI service is temporarily busy (503). Please try again in a few seconds.');
+  }
+  return err instanceof Error ? err : new Error(raw);
+}
+
+async function callWithRetry<T>(fn: (model: string) => Promise<T>): Promise<T> {
+  const models = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
   let lastError: unknown;
-  for (let i = 0; i <= retries; i++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastError = err;
-      if (i < retries) {
-        await new Promise((r) => setTimeout(r, 750 * (i + 1)));
+
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await fn(model);
+      } catch (err) {
+        lastError = err;
+        if (!isTransientGeminiError(err)) {
+          throw formatGeminiError(err);
+        }
+        if (attempt === 0) {
+          const delayMs = 850 + Math.floor(Math.random() * 350);
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
       }
     }
   }
-  throw lastError;
+
+  throw formatGeminiError(lastError);
 }
 
 function getDocumentText(documentId: string, maxChars = 65000): string {
@@ -93,9 +138,9 @@ Organise the syllabus cleanly into ordered topics with syllabus topic codes, con
   ];
   if (pdfInlinePart) parts.push(pdfInlinePart);
 
-  const response: GenerateContentResponse = await callWithRetry(() =>
+  const response: GenerateContentResponse = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts },
       config: {
         responseMimeType: 'application/json',
@@ -145,9 +190,9 @@ export async function summarizeUploadedDocument(title: string, subjectName: stri
   ];
   if (pdfInlinePart) parts.push(pdfInlinePart);
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts },
     })
   );
@@ -208,9 +253,9 @@ ${avoidList}`,
     if (er.pdfInlinePart) parts.push(er.pdfInlinePart);
   }
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts },
       config: {
         responseMimeType: 'application/json',
@@ -257,9 +302,9 @@ ${params.markSchemeExtract}
 Examiner Report Extract:
 ${params.examinerReportExtract}`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -320,9 +365,9 @@ Format your response clearly in Markdown with:
    - How This Research Contributes Directly to the Essay (Analysis & Evaluation)
 3. **Recommended Credible Reading & Institutional Sources** (referencing only verified findings).`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
@@ -383,9 +428,9 @@ ${params.markSchemeExtract}
 Research Context:
 ${params.researchOverview || 'Standard AS Level context'}`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -449,9 +494,9 @@ ${params.examinerReportExtract}
 Student's Essay Draft:
 ${formattedEssay}`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -512,9 +557,9 @@ Missing evaluation: ${params.missingEvaluation.join('; ')}
 
 Provide 3–4 focused conceptual explanations and analytical/evaluative angles to help the student fill those specific gaps themselves (do not write a complete replacement essay).`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -592,9 +637,9 @@ Perform TWO distinct tasks:
 1. Category A (similarQuestions): Search ONLY the Uploaded Past Question Papers Library above for questions from different years, sessions, or variants that test the same syllabus topic, concept, or underlying knowledge. Preserve exact original question wording. If no other past papers are uploaded or none match, return an empty array (do NOT invent past paper questions).
 2. Category B (additionalKnowledge): Examine whether the question involves comparing two concepts, theories, policies, scholars, or approaches where the student's essay focused predominantly on one side—or where a complementary/contrasting concept is essential for complete AS Level mastery. Provide a detailed, structured knowledge-building overview for the under-explored or contrasting concept(s).`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -683,9 +728,9 @@ Structure the notes cleanly in Markdown:
 - **Evaluative Perspectives & Exam Application (AO3)**
 - **Key Takeaways & Revision Questions**`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
@@ -809,9 +854,9 @@ ${notesContext}
 === STUDENT QUESTION ===
 ${params.question}`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: { systemInstruction },
     })
@@ -853,9 +898,9 @@ Provide:
 2. **Vocabulary & Phrase Upgrades** (highlighting any words drawn from the student's uploaded vocabulary books alongside precise academic alternatives)
 3. **Grammar, Punctuation & Structure Notes** (explaining why the revision improves formal examination clarity and persuasiveness).`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
     })
   );
@@ -922,9 +967,9 @@ For each extracted word:
     throw new Error('No extractable text found in that page range.');
   }
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts },
       config: {
         responseMimeType: 'application/json',
@@ -981,9 +1026,9 @@ Create an interactive lesson featuring:
 2. For each featured word: "whyItIsInteresting" (vivid story, root, or rhetorical punch), "nuanceAndContrast" (how it differs from simpler everyday words), and a thought-provoking "challengePrompt" asking the student to use it in an Economics/Islamic Studies/Thinking Skills sentence.
 3. A short, clever "miniStoryUsingAllWords" (1 short paragraph) weaving ALL the featured words naturally together so the student sees them alive in context.`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1032,9 +1077,9 @@ Evaluate briefly and clearly in Markdown:
 2. **Cambridge AS Register**: How does it sound in an examination essay?
 3. **Polished Variation**: Give one crisp, publication-grade alternative using "${params.word}" (keep it concise).`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
     })
   );
@@ -1077,9 +1122,9 @@ For each recommendation:
 - Explain "whyItFits" in the context of their specific argument.
 - Provide a short "suggestedUsage" sentence showing how they could weave that word into their draft without changing their underlying ideas.`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1233,9 +1278,9 @@ Rules for building the Monthly Study Plan:
     ...pdfParts,
   ];
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts: contents },
       config: {
         responseMimeType: 'application/json',
@@ -1451,9 +1496,9 @@ INSTRUCTIONS:
     ...pdfParts,
   ];
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts: contents },
       config: {
         responseMimeType: 'application/json',
@@ -1844,9 +1889,9 @@ Compile rich, accurate, textbook-grade Cambridge AS Level notes matching every s
     ...pdfParts,
   ];
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts: contents },
       config: {
         responseMimeType: 'application/json',
@@ -1876,9 +1921,9 @@ Rules:
 - Preserve all untouched sections accurately.
 - Return a brief conversational confirmation in "assistantReply" explaining what text or template updates were made, alongside the complete updated "updatedNote" object.`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1957,9 +2002,9 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
 - Provide exactly 4 crisp, plausible options per question, with 0-based "correctIndex" (0–3).
 - Include a helpful "hint" (a playful clue that nudges without giving away the answer) and a concise, upbeat "funExplanation" celebrating the core insight.`;
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -2056,9 +2101,9 @@ CRITICAL RULES:
     if (ms.pdfInlinePart) parts.push(ms.pdfInlinePart);
   }
 
-  const response = await callWithRetry(() =>
+  const response = await callWithRetry((model) =>
     ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model,
       contents: { parts },
       config: {
         responseMimeType: 'application/json',

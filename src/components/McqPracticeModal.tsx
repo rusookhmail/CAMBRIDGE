@@ -184,8 +184,15 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {error && (
-            <div className="px-4 py-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-              {error}
+            <div className="px-4 py-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+              <span>{error}</span>
+              <button
+                onClick={() => loadMcqs(paperDoc.id, questionCount, session ? attemptedNumbers : [])}
+                disabled={loading}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 text-white hover:bg-red-500 font-medium transition-colors disabled:opacity-50"
+              >
+                Retry
+              </button>
             </div>
           )}
 
