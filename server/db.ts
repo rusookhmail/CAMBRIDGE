@@ -297,6 +297,21 @@ function initDatabase(database: DatabaseSync) {
   ensureColumn('notes', 'illustrated_note_json', 'TEXT');
   ensureColumn('documents', 'illustrated_note_json', 'TEXT');
 
+  // Repair any legacy past_paper documents whose category was overwritten or whose linked_paper_key used broad year_session_paper matching
+  database.exec(`
+    UPDATE documents
+    SET category = 'question_paper'
+    WHERE section = 'past_paper'
+      AND category NOT IN ('question_paper', 'mark_scheme', 'examiner_report');
+
+    UPDATE documents
+    SET linked_paper_key = NULL
+    WHERE section = 'past_paper'
+      AND linked_paper_key IS NOT NULL
+      AND linked_paper_key NOT LIKE 'qp:%'
+      AND linked_paper_key NOT LIKE 'sig:%';
+  `);
+
   const seedSubject = database.prepare(`
     INSERT OR IGNORE INTO subjects (id, code, name, description, accent_color, image_path)
     VALUES (?, ?, ?, ?, ?, ?)

@@ -168,6 +168,91 @@ function serializeEssayRow(row: Record<string, unknown>) {
   };
 }
 
+function normalizePaperTitleBase(raw: string | null | undefined): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/\b(question[\s_-]*paper|mark(?:ing)?[\s_-]*scheme|examiner[\s_-]*report|qp|ms|er)\b/gi, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function findExactPairedSupportDoc(
+  qp: {
+    id: string;
+    subject_id: string;
+    title: string;
+    filename?: string | null;
+    year: string | null;
+    linked_paper_key: string | null;
+  },
+  category: 'mark_scheme' | 'examiner_report'
+): { id: string } | undefined {
+  const candidates = db
+    .prepare(
+      `SELECT id, title, filename, year, linked_paper_key
+       FROM documents
+       WHERE subject_id = ? AND section = 'past_paper' AND category = ?`
+    )
+    .all(qp.subject_id, category) as {
+    id: string;
+    title: string;
+    filename: string | null;
+    year: string | null;
+    linked_paper_key: string | null;
+  }[];
+
+  const explicit = candidates.find((c) => c.linked_paper_key === `qp:${qp.id}`);
+  if (explicit) return { id: explicit.id };
+
+  const unpinned = candidates.filter(
+    (c) => !c.linked_paper_key || !c.linked_paper_key.startsWith('qp:')
+  );
+
+  const qpSig =
+    (qp.linked_paper_key?.startsWith('sig:') ? qp.linked_paper_key.slice(4) : null) ||
+    parseCambridgeFilename(`${qp.filename || ''} ${qp.title}`).signature ||
+    null;
+
+  if (qpSig) {
+    if (category === 'mark_scheme') {
+      const sigMatch = unpinned.find((c) => {
+        const cSig =
+          (c.linked_paper_key?.startsWith('sig:') ? c.linked_paper_key.slice(4) : null) ||
+          parseCambridgeFilename(`${c.filename || ''} ${c.title}`).signature ||
+          null;
+        return Boolean(cSig && cSig === qpSig);
+      });
+      if (sigMatch) return { id: sigMatch.id };
+    } else {
+      const qpSessionPrefix = qpSig.replace(/_[^_]+$/, '');
+      const erSigMatch = unpinned.find((c) => {
+        const cSig =
+          (c.linked_paper_key?.startsWith('sig:') ? c.linked_paper_key.slice(4) : null) ||
+          parseCambridgeFilename(`${c.filename || ''} ${c.title}`).signature ||
+          null;
+        return Boolean(cSig && cSig.startsWith(qpSessionPrefix + '_'));
+      });
+      if (erSigMatch) return { id: erSigMatch.id };
+    }
+  }
+
+  const qpBase = normalizePaperTitleBase(qp.filename || qp.title);
+  if (qpBase.length >= 4) {
+    const titleMatch = unpinned.find((c) => {
+      if (qp.year && c.year && qp.year !== c.year) return false;
+      const cSig =
+        (c.linked_paper_key?.startsWith('sig:') ? c.linked_paper_key.slice(4) : null) ||
+        parseCambridgeFilename(`${c.filename || ''} ${c.title}`).signature ||
+        null;
+      if (qpSig && cSig && qpSig !== cSig) return false;
+      return normalizePaperTitleBase(c.filename || c.title) === qpBase;
+    });
+    if (titleMatch) return { id: titleMatch.id };
+  }
+
+  return undefined;
+}
+
 // 1. Dashboard & Subjects
 app.get('/api/dashboard', (_req, res) => {
   try {
@@ -359,10 +444,8 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
     const section = String(req.body.section || 'library');
     const providedCategory = req.body.category ? String(req.body.category) : '';
     const providedYear = req.body.year ? String(req.body.year) : '';
-    const providedSession = req.body.session ? String(req.body.session) : '';
     const providedPaper = req.body.paper_number ? String(req.body.paper_number) : '';
-    const providedVariant = req.body.variant ? String(req.body.variant) : '';
-    const autoParse = String(req.body.autoParseCambridge || 'true') === 'true';
+    const providedPairedQpId = req.body.pairedQpId ? String(req.body.pairedQpId).trim() : '';
 
     const insertDoc = db.prepare(`
       INSERT INTO documents (
@@ -380,19 +463,21 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
     for (const file of files) {
       const docId = crypto.randomUUID();
-      const parsed = autoParse && section === 'past_paper' ? parseCambridgeFilename(file.originalname) : {};
-      const finalCategory = providedCategory || parsed.category || (section === 'syllabus' ? 'Syllabus' : 'Study Material');
-      const finalYear = providedYear || parsed.year || null;
-      const finalSession = providedSession || parsed.session || null;
+      const parsed = section === 'past_paper' ? parseCambridgeFilename(file.originalname) : {};
+      const finalCategory =
+        section === 'past_paper'
+          ? providedCategory || parsed.category || 'question_paper'
+          : providedCategory || (section === 'syllabus' ? 'Syllabus' : 'Study Material');
+      const finalYear = section === 'past_paper' ? providedYear || parsed.year || '2026' : providedYear || null;
+      const finalSession = null;
       const finalPaper = providedPaper || parsed.paperNumber || null;
-      const finalVariant = providedVariant || parsed.variant || null;
+      const finalVariant = null;
       const linkedKey =
         section === 'past_paper'
           ? buildLinkedPaperKey({
-              year: finalYear,
-              session: finalSession,
-              paper_number: finalPaper,
-              variant: finalVariant,
+              pairedQpId: finalCategory !== 'question_paper' ? providedPairedQpId : null,
+              filename: file.originalname,
+              title: file.originalname,
             })
           : null;
 
@@ -554,10 +639,17 @@ app.patch('/api/documents/:docId', (req, res) => {
     const variant = req.body.variant !== undefined ? (req.body.variant ? String(req.body.variant) : null) : (existing.variant as string | null);
     const summary = req.body.summary !== undefined ? (req.body.summary ? String(req.body.summary) : null) : (existing.summary as string | null);
 
-    const linkedKey =
-      existing.section === 'past_paper'
-        ? buildLinkedPaperKey({ year, session, paper_number, variant })
-        : (existing.linked_paper_key as string | null);
+    let linkedKey = existing.linked_paper_key as string | null;
+    if (existing.section === 'past_paper') {
+      if (req.body.pairedQpId !== undefined) {
+        const pairedQpId = req.body.pairedQpId ? String(req.body.pairedQpId).trim() : '';
+        linkedKey = buildLinkedPaperKey({
+          pairedQpId: pairedQpId || null,
+          filename: existing.filename as string | null,
+          title,
+        });
+      }
+    }
 
     db.prepare(
       `UPDATE documents SET title = ?, category = ?, year = ?, session = ?, paper_number = ?, variant = ?, linked_paper_key = ?, summary = ? WHERE id = ?`
@@ -634,7 +726,7 @@ app.delete('/api/documents/:docId', async (req, res) => {
         // File already missing on disk
       }
       if (isCloudSyncEnabled()) {
-        await deleteCloudUploadFile(doc.file_path);
+        void deleteCloudUploadFile(doc.file_path);
       }
     }
     if (isCloudSyncEnabled()) {
@@ -773,7 +865,9 @@ app.post('/api/essays/random-question', async (req, res) => {
       )
       .all(subjectId) as {
       id: string;
+      subject_id: string;
       title: string;
+      filename: string | null;
       year: string | null;
       session: string | null;
       paper_number: string | null;
@@ -810,39 +904,8 @@ app.post('/api/essays/random-question', async (req, res) => {
       ? essayQps.find((q) => q.id === specificQpDocId) || essayQps[0]
       : essayQps[Math.floor(Math.random() * essayQps.length)];
 
-    // Find matching Mark Scheme
-    let msDoc: { id: string } | undefined;
-    if (chosenQp.linked_paper_key) {
-      msDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND linked_paper_key = ? LIMIT 1`
-        )
-        .get(subjectId, chosenQp.linked_paper_key) as { id: string } | undefined;
-    }
-    if (!msDoc && chosenQp.year && chosenQp.session) {
-      msDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND year = ? AND session = ? LIMIT 1`
-        )
-        .get(subjectId, chosenQp.year, chosenQp.session) as { id: string } | undefined;
-    }
-
-    // Find matching Examiner Report
-    let erDoc: { id: string } | undefined;
-    if (chosenQp.year && chosenQp.session) {
-      erDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'examiner_report' AND year = ? AND session = ? LIMIT 1`
-        )
-        .get(subjectId, chosenQp.year, chosenQp.session) as { id: string } | undefined;
-    }
-    if (!erDoc && chosenQp.year) {
-      erDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'examiner_report' AND year = ? LIMIT 1`
-        )
-        .get(subjectId, chosenQp.year) as { id: string } | undefined;
-    }
+    const msDoc = findExactPairedSupportDoc(chosenQp, 'mark_scheme');
+    const erDoc = findExactPairedSupportDoc(chosenQp, 'examiner_report');
 
     const syllabusTopics = db
       .prepare('SELECT topic_code, title FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
@@ -921,6 +984,7 @@ app.post('/api/mcq/generate', async (req, res) => {
           id: string;
           subject_id: string;
           title: string;
+          filename: string | null;
           year: string | null;
           session: string | null;
           paper_number: string | null;
@@ -943,22 +1007,7 @@ app.post('/api/mcq/generate', async (req, res) => {
       return;
     }
 
-    // Find paired Mark Scheme for this Paper 1
-    let msDoc: { id: string } | undefined;
-    if (qp.linked_paper_key) {
-      msDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND linked_paper_key = ? LIMIT 1`
-        )
-        .get(subject.id, qp.linked_paper_key) as { id: string } | undefined;
-    }
-    if (!msDoc && qp.year && qp.session) {
-      msDoc = db
-        .prepare(
-          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND year = ? AND session = ? AND (paper_number = ? OR paper_number IS NULL) LIMIT 1`
-        )
-        .get(subject.id, qp.year, qp.session, qp.paper_number || 'Paper 1') as { id: string } | undefined;
-    }
+    const msDoc = findExactPairedSupportDoc(qp, 'mark_scheme');
 
     const result = await extractPaper1Mcqs({
       subjectName: subject.name,

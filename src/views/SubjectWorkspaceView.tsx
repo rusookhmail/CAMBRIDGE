@@ -42,7 +42,35 @@ interface SubjectWorkspaceViewProps {
 const YEARS = ['2026', '2025', '2024', '2023', '2022', '2021'];
 const LIBRARY_CATEGORIES = ['Textbook', 'Personal Notes', 'Lecture PDF', 'Study Material', 'Other'];
 const EXTRA_CATEGORIES = ['Economics Article', 'Research Paper', 'Book', 'Academic Publication', 'Website', 'Other'];
-const SESSIONS = ['May/June', 'Oct/Nov', 'Feb/March'];
+
+function extractCambridgeSig(doc: StudyDocument): string | null {
+  if (doc.linked_paper_key?.startsWith('sig:')) {
+    return doc.linked_paper_key.slice(4);
+  }
+  const lower = `${doc.filename || ''} ${doc.title || ''}`.toLowerCase();
+  const codeMatch = lower.match(/\b(9\d{3})[_\-\s]/);
+  const subjCode = codeMatch ? codeMatch[1] : '';
+  const sessionMatch = lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
+  const pvMatch = lower.match(/(?:qp|ms|er|gt)[_\-\s](\d)(\d)?/);
+  if (sessionMatch && pvMatch) {
+    const token = `${sessionMatch[1]}${sessionMatch[2]}`;
+    const variant = pvMatch[2] ? `${pvMatch[1]}${pvMatch[2]}` : pvMatch[1];
+    return subjCode ? `${subjCode}_${token}_${variant}` : `${token}_${variant}`;
+  }
+  if (sessionMatch && doc.category === 'examiner_report') {
+    const token = `${sessionMatch[1]}${sessionMatch[2]}`;
+    return subjCode ? `${subjCode}_${token}_er` : `${token}_er`;
+  }
+  return null;
+}
+
+function normalizeBaseName(raw: string | null | undefined): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/\b(question[\s_-]*paper|mark(?:ing)?[\s_-]*scheme|examiner[\s_-]*report|qp|ms|er)\b/gi, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
 
 export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   subject,
@@ -57,19 +85,18 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [uploadingSections, setUploadingSections] = useState<Record<string, boolean>>({});
   const [analyzingBySubject, setAnalyzingBySubject] = useState<Record<string, boolean>>({});
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Library upload state
   const [libCategory, setLibCategory] = useState('Textbook');
 
-  // Past papers state
-  const [selectedYear, setSelectedYear] = useState('2024');
+  // Past papers state (default 2026, no session/variant clutter)
+  const [selectedYear, setSelectedYear] = useState('2026');
   const [ppCategory, setPpCategory] = useState<'question_paper' | 'mark_scheme' | 'examiner_report'>('question_paper');
-  const [ppSession, setPpSession] = useState('May/June');
-  const [ppPaperNumber, setPpPaperNumber] = useState('Paper 2');
-  const [ppVariant, setPpVariant] = useState('22');
-  const [autoParseCambridge, setAutoParseCambridge] = useState(true);
+  const [ppPaperNumber, setPpPaperNumber] = useState('');
+  const [pairedQpId, setPairedQpId] = useState('');
 
   // Extra resources state
   const [extraMode, setExtraMode] = useState<'file' | 'url'>('file');
@@ -187,10 +214,38 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   };
 
   const handleDeleteDoc = async (docId: string) => {
+    if (deletingIds[docId]) return;
+    setDeletingIds((prev) => ({ ...prev, [docId]: true }));
+    setError('');
     try {
       await apiFetch(`/api/documents/${docId}`, { method: 'DELETE' });
       setDocuments((prev) => prev.filter((d) => d.id !== docId));
       onDataChanged();
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      if (/not found/i.test(msg)) {
+        setDocuments((prev) => prev.filter((d) => d.id !== docId));
+        onDataChanged();
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
+    }
+  };
+
+  const handleUpdateDocPair = async (docId: string, nextQpId: string) => {
+    setError('');
+    try {
+      const updated = await apiFetch<StudyDocument>(`/api/documents/${docId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ pairedQpId: nextQpId }),
+      });
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? updated : d)));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -238,25 +293,64 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   );
   const syllabusDocs = documents.filter((d) => d.section === 'syllabus');
   const pastPaperDocs = documents.filter((d) => d.section === 'past_paper');
-  const yearPapers = pastPaperDocs.filter((d) => d.year === selectedYear);
+  const unsortedPastPapers = pastPaperDocs.filter((d) => !d.year || !YEARS.includes(d.year));
+  const yearPapers =
+    selectedYear === 'Other' ? unsortedPastPapers : pastPaperDocs.filter((d) => d.year === selectedYear);
+  const yearQuestionPapers = yearPapers.filter((d) => d.category === 'question_paper');
   const extraDocs = documents.filter(
     (d) =>
       d.section === 'extra' &&
       (!searchQuery || d.title.toLowerCase().includes(searchQuery.toLowerCase()) || d.category.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  // Pair helper for Question Paper -> Mark Scheme & Examiner Report
+  // Strict 1-to-1 pair helper for Question Paper -> Mark Scheme & Examiner Report
   const findPairedDocs = (qp: StudyDocument) => {
-    const ms = pastPaperDocs.find(
-      (d) =>
-        d.category === 'mark_scheme' &&
-        ((qp.linked_paper_key && d.linked_paper_key === qp.linked_paper_key) ||
-          (d.year === qp.year && d.session === qp.session && d.paper_number === qp.paper_number))
-    );
-    const er = pastPaperDocs.find(
-      (d) => d.category === 'examiner_report' && d.year === qp.year && (!qp.session || d.session === qp.session)
-    );
-    return { ms, er };
+    const qpSig = extractCambridgeSig(qp);
+    const qpBase = normalizeBaseName(qp.filename || qp.title);
+
+    const matchSupport = (category: 'mark_scheme' | 'examiner_report') => {
+      const candidates = pastPaperDocs.filter((d) => d.category === category);
+      const explicit = candidates.find((d) => d.linked_paper_key === `qp:${qp.id}`);
+      if (explicit) return explicit;
+
+      const unpinned = candidates.filter(
+        (d) => !d.linked_paper_key || !d.linked_paper_key.startsWith('qp:')
+      );
+
+      if (qpSig) {
+        if (category === 'mark_scheme') {
+          const sigMatch = unpinned.find((d) => {
+            const cSig = extractCambridgeSig(d);
+            return Boolean(cSig && cSig === qpSig);
+          });
+          if (sigMatch) return sigMatch;
+        } else {
+          const qpSessionPrefix = qpSig.replace(/_[^_]+$/, '');
+          const erSigMatch = unpinned.find((d) => {
+            const cSig = extractCambridgeSig(d);
+            return Boolean(cSig && cSig.startsWith(`${qpSessionPrefix}_`));
+          });
+          if (erSigMatch) return erSigMatch;
+        }
+      }
+
+      if (qpBase.length >= 4) {
+        const titleMatch = unpinned.find((d) => {
+          if (qp.year && d.year && qp.year !== d.year) return false;
+          const cSig = extractCambridgeSig(d);
+          if (qpSig && cSig && qpSig !== cSig) return false;
+          return normalizeBaseName(d.filename || d.title) === qpBase;
+        });
+        if (titleMatch) return titleMatch;
+      }
+
+      return undefined;
+    };
+
+    return {
+      ms: matchSupport('mark_scheme'),
+      er: matchSupport('examiner_report'),
+    };
   };
 
   return (
@@ -453,10 +547,15 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                           </button>
                           <button
                             onClick={() => handleDeleteDoc(doc.id)}
+                            disabled={Boolean(deletingIds[doc.id])}
                             aria-label="Delete document"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors disabled:opacity-50"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {deletingIds[doc.id] ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
                           </button>
                         </div>
                       </div>
@@ -515,9 +614,15 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                           </button>
                           <button
                             onClick={() => handleDeleteDoc(doc.id)}
-                            className="text-slate-400 hover:text-red-600"
+                            disabled={Boolean(deletingIds[doc.id])}
+                            aria-label="Delete syllabus"
+                            className="text-slate-400 hover:text-red-600 disabled:opacity-50"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {deletingIds[doc.id] ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
                           </button>
                         </div>
                         <button
@@ -648,32 +753,35 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                       </button>
                     );
                   })}
+                  {unsortedPastPapers.length > 0 && (
+                    <button
+                      onClick={() => setSelectedYear('Other')}
+                      className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                        selectedYear === 'Other'
+                          ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-500 dark:text-slate-950 dark:border-teal-500'
+                          : 'bg-[#F9FBFD] dark:bg-[#131B24] border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100/75 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span className="font-mono">Other</span>
+                      <span className="font-mono opacity-75 tabular-nums">({unsortedPastPapers.length})</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Upload Bar for Selected Year */}
               <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                      Upload {selectedYear} Cambridge Papers
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Keep Question Papers, Mark Schemes, and Examiner Reports as separate PDFs. Cambridge codes like <span className="font-mono">9708_s24_qp_22.pdf</span> are auto-paired automatically.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={autoParseCambridge}
-                      onChange={(e) => setAutoParseCambridge(e.target.checked)}
-                      className="rounded"
-                    />
-                    Auto-detect session & variant from filename
-                  </label>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
+                    Upload {selectedYear === 'Other' ? '2026' : selectedYear} Cambridge Papers
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Upload Question Papers, Mark Schemes, and Examiner Reports as separate PDFs. Matching filenames or selected pairs link 1-to-1 automatically.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className={`grid grid-cols-1 gap-3 ${ppCategory === 'question_paper' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                   <div>
                     <label className="block text-[11px] font-medium text-slate-500 mb-1">Document Type</label>
                     <select
@@ -687,45 +795,44 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Session</label>
-                    <select
-                      value={ppSession}
-                      onChange={(e) => setPpSession(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
-                    >
-                      {SESSIONS.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
                     <label className="block text-[11px] font-medium text-slate-500 mb-1">Paper</label>
-                    <input
-                      type="text"
+                    <select
                       value={ppPaperNumber}
                       onChange={(e) => setPpPaperNumber(e.target.value)}
-                      placeholder="Paper 2"
                       className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
-                    />
+                    >
+                      <option value="">Auto-detect from filename</option>
+                      <option value="Paper 1">Paper 1 (MCQ)</option>
+                      <option value="Paper 2">Paper 2 (Essay)</option>
+                      <option value="Paper 3">Paper 3</option>
+                      <option value="Paper 4">Paper 4</option>
+                    </select>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Variant</label>
-                    <input
-                      type="text"
-                      value={ppVariant}
-                      onChange={(e) => setPpVariant(e.target.value)}
-                      placeholder="22"
-                      className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
-                    />
-                  </div>
+                  {ppCategory !== 'question_paper' && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Pair with Question Paper</label>
+                      <select
+                        value={pairedQpId}
+                        onChange={(e) => setPairedQpId(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
+                      >
+                        <option value="">Auto-match by filename only</option>
+                        {yearQuestionPapers.map((qp) => (
+                          <option key={qp.id} value={qp.id}>
+                            {qp.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg py-3.5 px-4 cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
                   {isUploadingSection('past_paper') ? <Loader2 className="w-4 h-4 animate-spin text-teal-700" /> : <Upload className="w-4 h-4 text-slate-500" />}
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {isUploadingSection('past_paper') ? 'Uploading & Indexing PDFs…' : `Upload Multiple PDFs into ${selectedYear}`}
+                    {isUploadingSection('past_paper')
+                      ? 'Uploading & Indexing PDFs…'
+                      : `Upload PDF(s) into ${selectedYear === 'Other' ? '2026' : selectedYear}`}
                   </span>
                   <input
                     type="file"
@@ -737,12 +844,10 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                         e.target.files,
                         'past_paper',
                         {
-                          year: autoParseCambridge ? '' : selectedYear,
-                          category: autoParseCambridge ? '' : ppCategory,
-                          session: autoParseCambridge ? '' : ppSession,
-                          paper_number: autoParseCambridge ? '' : ppPaperNumber,
-                          variant: autoParseCambridge ? '' : ppVariant,
-                          autoParseCambridge: String(autoParseCambridge),
+                          year: selectedYear === 'Other' ? '2026' : selectedYear,
+                          category: ppCategory,
+                          paper_number: ppPaperNumber,
+                          pairedQpId: ppCategory !== 'question_paper' ? pairedQpId : '',
                         },
                         e.currentTarget
                       )
@@ -776,10 +881,13 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                         <div className="space-y-3">
                           {items.map((doc) => {
                             const paired = col.key === 'question_paper' ? findPairedDocs(doc) : null;
+                            const explicitLinkedQpId = doc.linked_paper_key?.startsWith('qp:')
+                              ? doc.linked_paper_key.slice(3)
+                              : '';
                             return (
                               <div
                                 key={doc.id}
-                                className="p-3 rounded-lg bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80/80 dark:border-slate-800 space-y-2"
+                                className="p-3 rounded-lg bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-2"
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <button
@@ -790,32 +898,45 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                                   </button>
                                   <button
                                     onClick={() => handleDeleteDoc(doc.id)}
-                                    className="text-slate-400 hover:text-red-600 shrink-0"
+                                    disabled={Boolean(deletingIds[doc.id])}
+                                    aria-label="Delete document"
+                                    className="text-slate-400 hover:text-red-600 shrink-0 disabled:opacity-50"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    {deletingIds[doc.id] ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500" />
+                                    ) : (
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    )}
                                   </button>
                                 </div>
 
                                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
-                                  <span>{doc.session || 'Session N/A'}</span>
-                                  {doc.paper_number && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>{doc.paper_number}</span>
-                                    </>
-                                  )}
-                                  {doc.variant && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="font-mono">v{doc.variant}</span>
-                                    </>
-                                  )}
-                                  <span aria-hidden="true">·</span>
+                                  {doc.paper_number && <span>{doc.paper_number}</span>}
+                                  {doc.paper_number && <span aria-hidden="true">·</span>}
                                   <span className="font-mono tabular-nums">{doc.page_count}p</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">{formatBytes(doc.file_size)}</span>
                                 </div>
 
+                                {col.key !== 'question_paper' && yearQuestionPapers.length > 0 && (
+                                  <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800">
+                                    <select
+                                      value={explicitLinkedQpId}
+                                      onChange={(e) => handleUpdateDocPair(doc.id, e.target.value)}
+                                      className="w-full px-2 py-1 text-[11px] rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                                    >
+                                      <option value="">Pair with: Auto-match by filename</option>
+                                      {yearQuestionPapers.map((qp) => (
+                                        <option key={qp.id} value={qp.id}>
+                                          Paired to: {qp.title}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+
                                 {paired && (
-                                  <div className="pt-1.5 border-t border-slate-200/80/70 dark:border-slate-800 space-y-1">
+                                  <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
                                     <div className="flex items-center gap-1.5 text-[11px]">
                                       <Check className={`w-3 h-3 ${paired.ms ? 'text-teal-600' : 'text-slate-400'}`} />
                                       <span className={paired.ms ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400'}>
@@ -1013,9 +1134,15 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                           </div>
                           <button
                             onClick={() => handleDeleteDoc(doc.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 transition-colors"
+                            disabled={Boolean(deletingIds[doc.id])}
+                            aria-label="Delete resource"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 transition-colors disabled:opacity-50"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {deletingIds[doc.id] ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
                           </button>
                         </div>
                       );

@@ -566,6 +566,12 @@ export function syncUploadFileToCloud(storedPath: string): Promise<boolean> {
         const safePath = resolveSafeUploadPath(storedPath);
         const remoteKey = toRemoteUploadKey(safePath);
         if (!remoteKey) return;
+        const stat = await fs.stat(safePath);
+        if (getGithubConfig() && !getSupabaseConfig() && stat.size > 24 * 1024 * 1024) {
+          throw new Error(
+            'File exceeds GitHub 24 MB single-file cloud sync limit; kept on local server only.'
+          );
+        }
         const data = await fs.readFile(safePath);
         await cloudPut(remoteKey, data, `Upload ${remoteKey}`);
         ok = true;

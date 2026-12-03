@@ -1,25 +1,13 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import type * as PdfJsTypes from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { fileURLToPath } from 'node:url';
 import { UPLOAD_ROOT } from './db.ts';
 
-let pdfjsPromise: Promise<typeof PdfJsTypes> | null = null;
-async function getPdfJs(): Promise<typeof PdfJsTypes> {
-  if (!pdfjsPromise) {
-    const modPath = 'pdfjs-dist/legacy/build/pdf.min.mjs';
-    pdfjsPromise = (import(modPath) as Promise<typeof PdfJsTypes>).then((lib) => {
-      try {
-        lib.GlobalWorkerOptions.workerSrc = import.meta.resolve(
-          'pdfjs-dist/legacy/build/pdf.worker.min.mjs'
-        );
-      } catch {
-        lib.GlobalWorkerOptions.workerSrc = 'pdfjs-dist/legacy/build/pdf.worker.min.mjs';
-      }
-      return lib;
-    });
-  }
-  return pdfjsPromise;
-}
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const WORKER_SCRIPT = path.join(CURRENT_DIR, 'pdf-worker.mjs');
 
 export interface ExtractedPdfPage {
   pageNumber: number;
@@ -32,91 +20,88 @@ export interface ExtractedPdfResult {
   fullText: string;
 }
 
-async function openPdfDocument(data: Uint8Array) {
-  const pdfjsLib = await getPdfJs();
-  return pdfjsLib.getDocument({
-    data,
-    useWorkerFetch: false,
-    useSystemFonts: false,
-    disableFontFace: true,
-    verbosity: 0,
-  });
-}
-
-async function readPageText(pdfDoc: PdfJsTypes.PDFDocumentProxy, pageNumber: number): Promise<ExtractedPdfPage> {
-  const page = await pdfDoc.getPage(pageNumber);
+async function runPdfWorker(
+  safePath: string,
+  startPage: number,
+  endPage: number
+): Promise<{ pageCount: number; pages: ExtractedPdfPage[] }> {
+  const outPath = path.join(os.tmpdir(), `cb-pdf-${crypto.randomUUID()}.json`);
   try {
-    const content = await page.getTextContent();
-    const strings = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .filter(Boolean);
-    const text = strings.join(' ').replace(/\s+/g, ' ').trim();
-    return { pageNumber, text };
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          '--max-old-space-size=220',
+          WORKER_SCRIPT,
+          safePath,
+          String(startPage),
+          String(endPage),
+          outPath,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      );
+
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+
+      const timeout = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        reject(new Error('PDF text extraction timed out.'));
+      }, 45000);
+
+      child.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+
+      child.on('close', (code) => {
+        clearTimeout(timeout);
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(stderr.trim() || `PDF worker exited with code ${code}`));
+        }
+      });
+    });
+
+    const raw = await fs.readFile(outPath, 'utf-8');
+    return JSON.parse(raw) as { pageCount: number; pages: ExtractedPdfPage[] };
   } finally {
-    page.cleanup();
+    await fs.unlink(outPath).catch(() => undefined);
   }
 }
 
 export async function extractPdfPages(filePath: string): Promise<ExtractedPdfResult> {
   const safePath = resolveSafeUploadPath(filePath);
-  const buffer = await fs.readFile(safePath);
-  const data = new Uint8Array(buffer);
-
-  const loadingTask = await openPdfDocument(data);
-  const pdfDoc = await loadingTask.promise;
-  try {
-    const pageCount = pdfDoc.numPages;
-    const pages: ExtractedPdfPage[] = [];
-
-    for (let i = 1; i <= pageCount; i++) {
-      pages.push(await readPageText(pdfDoc, i));
-    }
-
-    const fullText = pages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
-    return { pageCount, pages, fullText };
-  } finally {
-    await pdfDoc.cleanup().catch(() => undefined);
-    await loadingTask.destroy().catch(() => undefined);
-  }
+  const { pageCount, pages } = await runPdfWorker(safePath, 1, 500);
+  const fullText = pages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
+  return { pageCount, pages, fullText };
 }
 
 /**
- * Extracts up to `immediateLimit` pages immediately so large textbooks upload
- * in under a second, while allowing the caller to index remaining pages asynchronously.
+ * Extracts up to `immediateLimit` pages in an isolated worker process so main server memory stays flat.
  */
 export async function extractPdfInitialPages(
   filePath: string,
   immediateLimit = 25
 ): Promise<{ pageCount: number; pages: ExtractedPdfPage[]; hasRemaining: boolean }> {
   const safePath = resolveSafeUploadPath(filePath);
-  const buffer = await fs.readFile(safePath);
-  const data = new Uint8Array(buffer);
-
-  const loadingTask = await openPdfDocument(data);
-  const pdfDoc = await loadingTask.promise;
-  try {
-    const pageCount = pdfDoc.numPages;
-    const endPage = Math.min(pageCount, immediateLimit);
-    const pages: ExtractedPdfPage[] = [];
-
-    for (let i = 1; i <= endPage; i++) {
-      pages.push(await readPageText(pdfDoc, i));
-    }
-
-    return {
-      pageCount,
-      pages,
-      hasRemaining: pageCount > endPage,
-    };
-  } finally {
-    await pdfDoc.cleanup().catch(() => undefined);
-    await loadingTask.destroy().catch(() => undefined);
-  }
+  const { pageCount, pages } = await runPdfWorker(safePath, 1, immediateLimit);
+  return {
+    pageCount,
+    pages,
+    hasRemaining: pageCount > immediateLimit,
+  };
 }
 
 /**
- * Extracts remaining PDF pages in batches and invokes `onBatch` so callers
- * can write each batch inside a single SQLite transaction without blocking HTTP requests.
+ * Extracts remaining PDF pages in batches inside short-lived worker processes.
  */
 export async function extractPdfPageRangeBatched(
   filePath: string,
@@ -126,28 +111,18 @@ export async function extractPdfPageRangeBatched(
   maxPage = Number.POSITIVE_INFINITY
 ): Promise<void> {
   const safePath = resolveSafeUploadPath(filePath);
-  const buffer = await fs.readFile(safePath);
-  const data = new Uint8Array(buffer);
-
-  const loadingTask = await openPdfDocument(data);
-  const pdfDoc = await loadingTask.promise;
-  try {
-    const pageCount = Math.min(pdfDoc.numPages, maxPage);
-    let batch: ExtractedPdfPage[] = [];
-    for (let i = startPage; i <= pageCount; i++) {
-      batch.push(await readPageText(pdfDoc, i));
-      if (batch.length >= batchSize || i === pageCount) {
-        const shouldContinue = await onBatch(batch);
-        batch = [];
-        await pdfDoc.cleanup().catch(() => undefined);
-        if (!shouldContinue) break;
-        // Yield back to the event loop between batches so API traffic stays responsive
-        await new Promise((r) => setTimeout(r, 25));
-      }
+  let cursor = startPage;
+  while (cursor <= maxPage) {
+    const endPage = Math.min(cursor + batchSize - 1, maxPage);
+    const { pageCount, pages } = await runPdfWorker(safePath, cursor, endPage);
+    const stopAt = Math.min(pageCount, maxPage);
+    if (pages.length > 0) {
+      const shouldContinue = await onBatch(pages);
+      if (!shouldContinue) break;
     }
-  } finally {
-    await pdfDoc.cleanup().catch(() => undefined);
-    await loadingTask.destroy().catch(() => undefined);
+    if (endPage >= stopAt || pages.length === 0) break;
+    cursor = endPage + 1;
+    await new Promise((r) => setTimeout(r, 80));
   }
 }
 
@@ -184,61 +159,78 @@ export interface ParsedCambridgePaperInfo {
   category?: 'question_paper' | 'mark_scheme' | 'examiner_report';
   paperNumber?: string;
   variant?: string;
+  signature?: string;
 }
 
 /**
- * Parses standard Cambridge International filename conventions such as:
- * 9708_s24_qp_22.pdf -> year: 2024, session: May/June, category: question_paper, paper: Paper 2, variant: 22
- * 9488_w23_ms_12.pdf -> year: 2023, session: Oct/Nov, category: mark_scheme, paper: Paper 1, variant: 12
- * 9694_m25_er.pdf -> year: 2025, session: Feb/March, category: examiner_report
+ * Extracts exact Cambridge paper signature from a filename/title, e.g.:
+ * 9708_s26_qp_12.pdf -> signature: "9708_s26_12" (or "s26_12")
+ * 9708_m26_ms_22.pdf -> signature: "9708_m26_22"
+ * Does NOT falsely equate distinct papers or variants.
  */
 export function parseCambridgeFilename(filename: string): ParsedCambridgePaperInfo {
   const lower = filename.toLowerCase();
   const info: ParsedCambridgePaperInfo = {};
 
+  const codeMatch = lower.match(/\b(9\d{3})[_\-\s]/);
+  const subjCode = codeMatch ? codeMatch[1] : '';
+
   const sessionMatch = lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
+  let sessionToken = '';
   if (sessionMatch) {
     const sCode = sessionMatch[1];
     const yr = sessionMatch[2];
+    sessionToken = `${sCode}${yr}`;
     info.year = `20${yr}`;
     if (sCode === 'm') info.session = 'Feb/March';
     else if (sCode === 's') info.session = 'May/June';
     else if (sCode === 'w') info.session = 'Oct/Nov';
   } else {
-    const yearMatch = lower.match(/20(2[1-6])/);
+    const yearMatch = lower.match(/20(2[1-9])/);
     if (yearMatch) info.year = `20${yearMatch[1]}`;
   }
 
-  if (lower.includes('_qp') || lower.includes('question')) {
+  if (/(?:^|[_\-\s])qp(?:[_\-\s\.]|$)|question/.test(lower)) {
     info.category = 'question_paper';
-  } else if (lower.includes('_ms') || lower.includes('mark')) {
+  } else if (/(?:^|[_\-\s])ms(?:[_\-\s\.]|$)|mark(?:ing)?\s*scheme/.test(lower)) {
     info.category = 'mark_scheme';
-  } else if (lower.includes('_er') || lower.includes('examiner')) {
+  } else if (/(?:^|[_\-\s])er(?:[_\-\s\.]|$)|examiner/.test(lower)) {
     info.category = 'examiner_report';
   }
 
   const pvMatch = lower.match(/(?:qp|ms|er|gt)[_\-\s](\d)(\d)?/);
   if (pvMatch) {
     info.paperNumber = `Paper ${pvMatch[1]}`;
-    if (pvMatch[2]) {
-      info.variant = `${pvMatch[1]}${pvMatch[2]}`;
-    } else {
-      info.variant = pvMatch[1];
+    info.variant = pvMatch[2] ? `${pvMatch[1]}${pvMatch[2]}` : pvMatch[1];
+  } else {
+    const plainPaper = lower.match(/\b(?:paper|p)[\s_-]*([1-4])\b/);
+    if (plainPaper) {
+      info.paperNumber = `Paper ${plainPaper[1]}`;
     }
+  }
+
+  if (sessionToken && info.variant) {
+    info.signature = subjCode ? `${subjCode}_${sessionToken}_${info.variant}` : `${sessionToken}_${info.variant}`;
+  } else if (sessionToken && info.category === 'examiner_report') {
+    info.signature = subjCode ? `${subjCode}_${sessionToken}_er` : `${sessionToken}_er`;
   }
 
   return info;
 }
 
 export function buildLinkedPaperKey(params: {
-  year?: string | null;
-  session?: string | null;
-  paper_number?: string | null;
-  variant?: string | null;
+  pairedQpId?: string | null;
+  filename?: string | null;
+  title?: string | null;
 }): string | null {
-  if (!params.year || !params.session || !params.paper_number) return null;
-  const variantPart = params.variant ? `_${params.variant.trim()}` : '';
-  return `${params.year.trim()}_${params.session.trim()}_${params.paper_number.trim()}${variantPart}`;
+  if (params.pairedQpId?.trim()) {
+    return `qp:${params.pairedQpId.trim()}`;
+  }
+  const parsed = parseCambridgeFilename(`${params.filename || ''} ${params.title || ''}`);
+  if (parsed.signature) {
+    return `sig:${parsed.signature}`;
+  }
+  return null;
 }
 
 export function isPaperOneDocument(doc: {
