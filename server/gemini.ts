@@ -2019,5 +2019,101 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
   };
 }
 
+export async function extractPaper1Mcqs(params: {
+  subjectName: string;
+  subjectCode: string;
+  qpDocId: string;
+  msDocId?: string | null;
+  count?: number;
+  excludeNumbers?: number[];
+}) {
+  const ai = getClient();
+  const qp = await buildDocumentPart(params.qpDocId, 65000);
+  const ms = params.msDocId ? await buildDocumentPart(params.msDocId, 45000) : null;
+  const count = Math.max(3, Math.min(20, params.count ?? 10));
+  const excludeList =
+    params.excludeNumbers && params.excludeNumbers.length > 0
+      ? `Avoid repeating these already-attempted question numbers if other questions remain in the paper: ${params.excludeNumbers.join(', ')}.`
+      : '';
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    {
+      text: `You are extracting genuine Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Paper 1 Multiple Choice Questions (MCQs) from the uploaded Question Paper.
+
+CRITICAL RULES:
+1. Extract ${count} real Multiple Choice Questions verbatim from the uploaded Question Paper (keep exact wording, figures, and options A, B, C, D).
+2. Prefer text-based or data-table MCQs that can be solved cleanly without requiring an unrendered graph image (or clearly transcribe any numerical table into the questionText if needed).
+3. Match each questionNumber against the attached Official Mark Scheme (if provided) to lock in the exact correctOption ("A", "B", "C", or "D"). If no mark scheme is attached, solve it rigorously according to Cambridge AS Level ${params.subjectCode}.
+4. Provide a concise, clear explanation stating why the correct option is right and why the key distractors are wrong, plus a short Cambridge syllabus topic tag.
+5. ${excludeList || 'Pick a balanced variety of syllabus topics across the paper.'}`,
+    },
+    { text: `=== PAPER 1 QUESTION PAPER ===\n${qp.textPart}` },
+  ];
+
+  if (qp.pdfInlinePart) parts.push(qp.pdfInlinePart);
+  if (ms) {
+    parts.push({ text: `=== OFFICIAL MARK SCHEME ===\n${ms.textPart}` });
+    if (ms.pdfInlinePart) parts.push(ms.pdfInlinePart);
+  }
+
+  const response = await callWithRetry(() =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: { parts },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  topic: { type: Type.STRING },
+                  questionText: { type: Type.STRING },
+                  optionA: { type: Type.STRING },
+                  optionB: { type: Type.STRING },
+                  optionC: { type: Type.STRING },
+                  optionD: { type: Type.STRING },
+                  correctOption: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                  explanation: { type: Type.STRING },
+                },
+                required: [
+                  'questionNumber',
+                  'topic',
+                  'questionText',
+                  'optionA',
+                  'optionB',
+                  'optionC',
+                  'optionD',
+                  'correctOption',
+                  'explanation',
+                ],
+              },
+            },
+          },
+          required: ['questions'],
+        },
+      },
+    })
+  );
+
+  return JSON.parse((response.text ?? '{"questions":[]}').trim()) as {
+    questions: {
+      questionNumber: number;
+      topic: string;
+      questionText: string;
+      optionA: string;
+      optionB: string;
+      optionC: string;
+      optionD: string;
+      correctOption: 'A' | 'B' | 'C' | 'D';
+      explanation: string;
+    }[];
+  };
+}
+
 
 

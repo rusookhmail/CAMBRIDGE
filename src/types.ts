@@ -505,3 +505,29 @@ export interface CompiledNoteSpec {
     commonCandidatePitfalls: string[];
   };
 }
+
+export interface PaperMcqQuestion {
+  questionNumber: number;
+  topic: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctOption: 'A' | 'B' | 'C' | 'D';
+  explanation: string;
+}
+
+export interface PaperMcqSession {
+  qpDocId: string;
+  paperTitle: string;
+  subjectId: string;
+  subjectName: string;
+  subjectCode: string;
+  year: string | null;
+  session: string | null;
+  paperNumber: string | null;
+  variant: string | null;
+  hasMarkScheme: boolean;
+  questions: PaperMcqQuestion[];
+}

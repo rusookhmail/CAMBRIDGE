@@ -40,3 +40,32 @@ export function formatDateShort(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
+
+export function isPaperOneDocument(doc: {
+  paper_number?: string | null;
+  variant?: string | null;
+  title?: string | null;
+  filename?: string | null;
+}): boolean {
+  const paper = (doc.paper_number || '').trim().toLowerCase();
+  if (/^paper\s*[2-9]\b/.test(paper) || /^[2-9]$/.test(paper)) {
+    return false;
+  }
+  if (paper === '1' || /^paper\s*1\b/.test(paper) || /\bp1\b/.test(paper)) {
+    return true;
+  }
+
+  const variant = (doc.variant || '').trim();
+  if (/^1\d?$/.test(variant)) {
+    return true;
+  }
+
+  const combined = `${doc.title || ''} ${doc.filename || ''}`.toLowerCase();
+  if (/(?:^|[_\-\s])(?:qp|ms|er|gt)[_\-\s]?1\d?(?:[_\-\s.]|$)/.test(combined)) {
+    return true;
+  }
+  if (/\bpaper[\s_-]*1\b/.test(combined)) {
+    return true;
+  }
+  return false;
+}

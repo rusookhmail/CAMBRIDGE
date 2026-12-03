@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Globe,
   Link2,
+  ListChecks,
   Loader2,
   PenTool,
   Plus,
@@ -19,7 +20,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { StudyDocument, Subject, SyllabusTopic } from '../types';
-import { apiFetch, formatBytes, formatDateShort, safeHref } from '../utils/api';
+import { apiFetch, formatBytes, formatDateShort, isPaperOneDocument, safeHref } from '../utils/api';
+import { McqPracticeModal } from '../components/McqPracticeModal';
 import { WorkspaceRoute } from './DashboardView';
 
 interface SubjectWorkspaceViewProps {
@@ -71,6 +73,7 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
 
   // Syllabus expanded accordion
   const [expandedTopics, setExpandedTopics] = useState<Record<string, boolean>>({});
+  const [activeMcqPaper, setActiveMcqPaper] = useState<StudyDocument | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
@@ -814,13 +817,23 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                                         {paired.er ? `Linked ER: ${paired.er.title}` : 'No linked Examiner Report yet'}
                                       </span>
                                     </div>
-                                    <button
-                                      onClick={() => handlePracticeFromPaper(doc.id)}
-                                      className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 hover:opacity-90"
-                                    >
-                                      <PenTool className="w-3 h-3" />
-                                      Practise Essay from This Paper
-                                    </button>
+                                    {isPaperOneDocument(doc) ? (
+                                      <button
+                                        onClick={() => setActiveMcqPaper(doc)}
+                                        className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 transition-colors"
+                                      >
+                                        <ListChecks className="w-3 h-3" />
+                                        Practice MCQs
+                                      </button>
+                                    ) : (
+                                      <button
+                                        onClick={() => handlePracticeFromPaper(doc.id)}
+                                        className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 hover:opacity-90"
+                                      >
+                                        <PenTool className="w-3 h-3" />
+                                        Practise Essay from This Paper
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -1003,6 +1016,14 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
           )}
         </>
       )}
+
+      <McqPracticeModal
+        paperDoc={activeMcqPaper}
+        subjectName={subject.name}
+        subjectCode={subject.code}
+        onClose={() => setActiveMcqPaper(null)}
+        onDataChanged={onDataChanged}
+      />
     </div>
   );
 };

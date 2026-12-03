@@ -19,6 +19,7 @@ import {
   compileIllustratedNote,
   editCompiledIllustratedNote,
   evaluateVocabPracticeSentence,
+  extractPaper1Mcqs,
   extractVocabularyFromBook,
   findRelatedQuestionsAndKnowledge,
   generateEssayOutline,
@@ -40,6 +41,7 @@ import {
   buildLinkedPaperKey,
   extractPdfInitialPages,
   extractPdfPageRangeBatched,
+  isPaperOneDocument,
   parseCambridgeFilename,
   resolveSafeUploadPath,
 } from './server/pdf.ts';
@@ -740,7 +742,27 @@ app.post('/api/essays/random-question', async (req, res) => {
       return;
     }
 
-    const chosenQp = specificQpDocId ? qps.find((q) => q.id === specificQpDocId) || qps[0] : qps[Math.floor(Math.random() * qps.length)];
+    const essayQps = qps.filter((q) => !isPaperOneDocument(q));
+    if (essayQps.length === 0) {
+      res.status(400).json({
+        error: `Only Paper 1 (MCQ) question papers are uploaded for ${subject.name} (${subject.code}). Use "Practice MCQs" for Paper 1, or upload a Paper 2/3/4 past paper for essay practice.`,
+      });
+      return;
+    }
+
+    if (specificQpDocId) {
+      const requested = qps.find((q) => q.id === specificQpDocId);
+      if (requested && isPaperOneDocument(requested)) {
+        res.status(400).json({
+          error: 'Paper 1 contains Multiple Choice Questions rather than essay questions. Please use "Practice MCQs" instead.',
+        });
+        return;
+      }
+    }
+
+    const chosenQp = specificQpDocId
+      ? essayQps.find((q) => q.id === specificQpDocId) || essayQps[0]
+      : essayQps[Math.floor(Math.random() * essayQps.length)];
 
     // Find matching Mark Scheme
     let msDoc: { id: string } | undefined;
@@ -829,6 +851,91 @@ app.post('/api/essays/random-question', async (req, res) => {
 
     const saved = db.prepare('SELECT * FROM essay_sessions WHERE id = ?').get(sessionId) as Record<string, unknown>;
     res.status(201).json(serializeEssayRow(saved));
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/mcq/generate', async (req, res) => {
+  try {
+    const { qpDocId, count, excludeNumbers } = req.body as {
+      qpDocId?: string;
+      count?: number;
+      excludeNumbers?: number[];
+    };
+    if (!qpDocId) {
+      res.status(400).json({ error: 'qpDocId is required.' });
+      return;
+    }
+
+    const qp = db
+      .prepare('SELECT * FROM documents WHERE id = ?')
+      .get(qpDocId) as
+      | {
+          id: string;
+          subject_id: string;
+          title: string;
+          year: string | null;
+          session: string | null;
+          paper_number: string | null;
+          variant: string | null;
+          linked_paper_key: string | null;
+        }
+      | undefined;
+
+    if (!qp) {
+      res.status(404).json({ error: 'Question Paper document not found.' });
+      return;
+    }
+
+    const subject = db
+      .prepare('SELECT id, name, code FROM subjects WHERE id = ?')
+      .get(qp.subject_id) as { id: string; name: string; code: string } | undefined;
+
+    if (!subject) {
+      res.status(404).json({ error: 'Subject not found.' });
+      return;
+    }
+
+    // Find paired Mark Scheme for this Paper 1
+    let msDoc: { id: string } | undefined;
+    if (qp.linked_paper_key) {
+      msDoc = db
+        .prepare(
+          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND linked_paper_key = ? LIMIT 1`
+        )
+        .get(subject.id, qp.linked_paper_key) as { id: string } | undefined;
+    }
+    if (!msDoc && qp.year && qp.session) {
+      msDoc = db
+        .prepare(
+          `SELECT id FROM documents WHERE subject_id = ? AND section = 'past_paper' AND category = 'mark_scheme' AND year = ? AND session = ? AND (paper_number = ? OR paper_number IS NULL) LIMIT 1`
+        )
+        .get(subject.id, qp.year, qp.session, qp.paper_number || 'Paper 1') as { id: string } | undefined;
+    }
+
+    const result = await extractPaper1Mcqs({
+      subjectName: subject.name,
+      subjectCode: subject.code,
+      qpDocId: qp.id,
+      msDocId: msDoc?.id ?? null,
+      count: typeof count === 'number' ? count : 10,
+      excludeNumbers: Array.isArray(excludeNumbers) ? excludeNumbers : [],
+    });
+
+    res.json({
+      qpDocId: qp.id,
+      paperTitle: qp.title,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      subjectCode: subject.code,
+      year: qp.year,
+      session: qp.session,
+      paperNumber: qp.paper_number,
+      variant: qp.variant,
+      hasMarkScheme: Boolean(msDoc),
+      questions: result.questions || [],
+    });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
