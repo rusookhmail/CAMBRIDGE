@@ -508,6 +508,7 @@ export interface CompiledNoteSpec {
 
 export interface PaperMcqQuestion {
   questionNumber: number;
+  paperRef?: string;
   topic: string;
   questionText: string;
   optionA: string;
@@ -530,4 +531,12 @@ export interface PaperMcqSession {
   variant: string | null;
   hasMarkScheme: boolean;
   questions: PaperMcqQuestion[];
+}
+
+export interface FocusTodo {
+  id: string;
+  title: string;
+  subject_id: string | null;
+  completed: boolean;
+  created_at: string;
 }

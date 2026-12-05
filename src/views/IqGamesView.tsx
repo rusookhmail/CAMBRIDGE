@@ -15,6 +15,7 @@ import {
   Lightbulb,
   Loader2,
   Lock,
+  Pause,
   Play,
   RotateCcw,
   Shapes,
@@ -78,8 +79,8 @@ const GAME_CATALOG: {
   {
     id: 'nback',
     title: 'Chromatic Memory Orbit',
-    modeLabel: 'Working Memory Arcade · 1-Back & 2-Back',
-    desc: 'Track glowing grid squares and colorful letters N steps back in real time—start on Easy 1-Back or step up to 2-Back with streak combos.',
+    modeLabel: 'Memory Arcade · Relaxed 1-Back & 2-Back',
+    desc: 'Spot when a glowing crystal returns to the same tile or repeats its color-letter from 1 step back—complete with a trail guide, pause, and gentle pacing.',
     image: '/src/assets/images/iq_game_nback_art_1796143545955.jpg',
     accentText: 'text-cyan-300',
     accentBorder: 'hover:border-cyan-400/50',
@@ -978,18 +979,22 @@ const ChromaticOrbitNBackGame: React.FC<{
     details: string;
   }) => void;
 }> = ({ banner, soundOn, onComplete }) => {
-  const TOTAL_TRIALS = 14;
+  const TOTAL_TRIALS = 10;
   const [nLevel, setNLevel] = useState<1 | 2>(1);
   const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [trials, setTrials] = useState<NBackTrial[]>([]);
   const [step, setStep] = useState(-1);
   const [posClaimed, setPosClaimed] = useState(false);
   const [letterClaimed, setLetterClaimed] = useState(false);
   const [hits, setHits] = useState(0);
-  const [falseAlarms, setFalseAlarms] = useState(0);
+  const [misses, setMisses] = useState(0);
   const [opportunities, setOpportunities] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [finished, setFinished] = useState(false);
+  const [stepTick, setStepTick] = useState(0);
+
+  const stepDurationMs = nLevel === 1 ? 3400 : 2900;
 
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -1002,58 +1007,79 @@ const ChromaticOrbitNBackGame: React.FC<{
 
   const startSession = () => {
     const seq: NBackTrial[] = [];
+    const smallerAlphabet = nLevel === 1 ? NBACK_LETTERS.slice(0, 5) : NBACK_LETTERS;
     let opp = 0;
     for (let i = 0; i < TOTAL_TRIALS; i++) {
       let pos = Math.floor(Math.random() * 9);
-      let letter = NBACK_LETTERS[Math.floor(Math.random() * NBACK_LETTERS.length)];
-      if (i >= nLevel && Math.random() < 0.34) pos = seq[i - nLevel].pos;
-      if (i >= nLevel && Math.random() < 0.34) letter = seq[i - nLevel].letter;
+      let letter = smallerAlphabet[Math.floor(Math.random() * smallerAlphabet.length)];
+      if (i >= nLevel && Math.random() < 0.4) pos = seq[i - nLevel].pos;
+      if (i >= nLevel && Math.random() < 0.4) letter = seq[i - nLevel].letter;
       if (i >= nLevel) {
         if (pos === seq[i - nLevel].pos) opp++;
         if (letter === seq[i - nLevel].letter) opp++;
       }
       seq.push({ pos, letter });
     }
+    // Guarantee at least 3 enjoyable match moments
+    if (opp < 3 && seq.length > nLevel + 1) {
+      seq[nLevel].pos = seq[0].pos;
+      seq[nLevel + 1].letter = seq[1].letter;
+      opp += 2;
+    }
     setTrials(seq);
     setOpportunities(Math.max(1, opp));
     setStep(0);
+    setStepTick(0);
     setHits(0);
-    setFalseAlarms(0);
+    setMisses(0);
     setPosClaimed(false);
     setLetterClaimed(false);
-    setFeedback('');
+    setFeedback('Watch the first crystal appear…');
+    setPaused(false);
     setFinished(false);
     setRunning(true);
   };
 
+  const advanceStep = useCallback(() => {
+    setStep((prev) => {
+      const next = prev + 1;
+      if (next >= TOTAL_TRIALS) {
+        setRunning(false);
+        setFinished(true);
+        return prev;
+      }
+      setPosClaimed(false);
+      setLetterClaimed(false);
+      setStepTick(0);
+      setFeedback('');
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    if (!running || finished) return;
-    const interval = setInterval(() => {
-      setStep((prev) => {
-        const next = prev + 1;
-        if (next >= TOTAL_TRIALS) {
-          setRunning(false);
-          setFinished(true);
-          return prev;
+    if (!running || paused || finished) return;
+    const tickMs = 100;
+    const totalTicks = Math.round(stepDurationMs / tickMs);
+    const interval = window.setInterval(() => {
+      setStepTick((prev) => {
+        if (prev + 1 >= totalTicks) {
+          advanceStep();
+          return 0;
         }
-        setPosClaimed(false);
-        setLetterClaimed(false);
-        setFeedback('');
-        return next;
+        return prev + 1;
       });
-    }, 2350);
-    return () => clearInterval(interval);
-  }, [running, finished]);
+    }, tickMs);
+    return () => window.clearInterval(interval);
+  }, [running, paused, finished, stepDurationMs, advanceStep]);
 
   const recordedRef = useRef(false);
   useEffect(() => {
     if (finished && !recordedRef.current) {
       recordedRef.current = true;
-      const net = Math.max(0, hits - falseAlarms);
       const acc = Math.min(100, Math.round((hits / Math.max(1, opportunities)) * 100));
       onComplete({
         game_id: 'nback',
-        score: net,
+        score: hits,
         max_score: opportunities,
         level_reached: nLevel,
         accuracy: acc,
@@ -1061,7 +1087,7 @@ const ChromaticOrbitNBackGame: React.FC<{
       });
     }
     if (!finished) recordedRef.current = false;
-  }, [finished, hits, falseAlarms, opportunities, nLevel, onComplete]);
+  }, [finished, hits, opportunities, nLevel, onComplete]);
 
   const checkMatch = useCallback(
     (kind: 'pos' | 'letter') => {
@@ -1077,11 +1103,11 @@ const ChromaticOrbitNBackGame: React.FC<{
         if (cur.pos === back.pos) {
           playTone(720, 0.08, soundOn);
           setHits((h) => h + 1);
-          setFeedback('Position Match!');
+          setFeedback('Nice catch — Same Tile!');
         } else {
-          playTone(210, 0.12, soundOn);
-          setFalseAlarms((f) => f + 1);
-          setFeedback('Not a position match');
+          playTone(260, 0.1, soundOn);
+          setMisses((m) => m + 1);
+          setFeedback('Different tile from last comparison — keep going!');
         }
       } else {
         if (letterClaimedRef.current) return;
@@ -1089,11 +1115,11 @@ const ChromaticOrbitNBackGame: React.FC<{
         if (cur.letter === back.letter) {
           playTone(860, 0.08, soundOn);
           setHits((h) => h + 1);
-          setFeedback('Color & Letter Match!');
+          setFeedback('Great memory — Same Color & Letter!');
         } else {
-          playTone(210, 0.12, soundOn);
-          setFalseAlarms((f) => f + 1);
-          setFeedback('Not a symbol match');
+          playTone(260, 0.1, soundOn);
+          setMisses((m) => m + 1);
+          setFeedback('Different symbol — no points lost!');
         }
       }
     },
@@ -1105,13 +1131,19 @@ const ChromaticOrbitNBackGame: React.FC<{
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === 'a') checkMatch('pos');
       if (e.key.toLowerCase() === 'l') checkMatch('letter');
+      if (e.key === ' ') {
+        e.preventDefault();
+        setPaused((p) => !p);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [running, checkMatch]);
 
   const currentTrial = step >= 0 && trials[step] ? trials[step] : null;
+  const previousTrial = nLevel === 1 && step >= 1 && trials[step - 1] ? trials[step - 1] : null;
   const activeTileStyle = currentTrial ? NBACK_PALETTE[currentTrial.letter] || NBACK_PALETTE.C : '';
+  const stepProgressPct = Math.min(100, Math.round((stepTick / Math.max(1, Math.round(stepDurationMs / 100))) * 100));
 
   return (
     <div className="bg-[#F9FBFD] dark:bg-[#101722] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl overflow-hidden">
@@ -1122,7 +1154,9 @@ const ChromaticOrbitNBackGame: React.FC<{
           <div>
             <div className="text-cyan-300 font-medium">Chromatic Memory Orbit ({nLevel}-Back)</div>
             <div className="text-white text-sm font-semibold font-display">
-              Tap Match whenever Position or Color-Letter repeats from {nLevel} step{nLevel > 1 ? 's' : ''} ago!
+              {nLevel === 1
+                ? 'Tap a button whenever the tile or letter matches the turn right before this!'
+                : 'Tap whenever the tile or letter matches 2 turns back!'}
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -1147,17 +1181,17 @@ const ChromaticOrbitNBackGame: React.FC<{
       <div className="p-6">
         {!running && !finished ? (
           <div className="py-10 text-center space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
               {nLevel === 1
-                ? '1-Back Warm-Up: Compare the current glowing crystal with the one IMMEDIATELY before it! Easy to pick up and great for focus breaks.'
-                : '2-Back Pro: Compare the current crystal with the one TWO turns back. Use buttons below or keys A / L.'}
+                ? '1-Back Warm-Up: Just remember the previous crystal (shown with a soft dotted ring on the grid) and tap Same Tile or Same Letter if it repeats. You can pause or skip ahead anytime.'
+                : '2-Back Pro: Remember the crystal from two turns earlier. Press buttons below or keys A (Tile) and L (Letter).'}
             </p>
             <button
               onClick={startSession}
               className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-medium rounded-xl bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950"
             >
               <Play className="w-4 h-4" />
-              Start {nLevel}-Back Session
+              Start {nLevel}-Back Orbit ({TOTAL_TRIALS} Turns)
             </button>
           </div>
         ) : finished ? (
@@ -1170,7 +1204,7 @@ const ChromaticOrbitNBackGame: React.FC<{
               {hits} / {opportunities} Matches ({Math.min(100, Math.round((hits / Math.max(1, opportunities)) * 100))}%)
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              False alarms: {falseAlarms} · Net score: {Math.max(0, hits - falseAlarms)}
+              Extra guesses: {misses} · Total Score: {hits} pts
             </p>
             <button
               onClick={startSession}
@@ -1182,30 +1216,68 @@ const ChromaticOrbitNBackGame: React.FC<{
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-            <div className="md:col-span-6 flex justify-center">
+            <div className="md:col-span-6 flex flex-col items-center space-y-3">
               <div className="grid grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-900 border border-slate-800 shadow-inner">
                 {Array.from({ length: 9 }).map((_, cellIdx) => {
                   const active = currentTrial?.pos === cellIdx;
+                  const wasPrev = previousTrial?.pos === cellIdx && !active;
                   return (
                     <div
                       key={cellIdx}
-                      className={`w-20 h-20 rounded-xl border flex items-center justify-center font-mono text-2xl font-bold transition-all duration-150 ${
+                      className={`w-20 h-20 rounded-xl border flex flex-col items-center justify-center font-mono text-2xl font-bold transition-all duration-150 ${
                         active
                           ? `bg-gradient-to-br ${activeTileStyle} text-slate-950 scale-105`
+                          : wasPrev
+                          ? 'bg-[#131D2D] border-dashed border-cyan-400/60 text-cyan-300/70'
                           : 'bg-[#131D2D] border-slate-800 text-transparent'
                       }`}
                     >
-                      {active ? currentTrial.letter : ''}
+                      {active ? (
+                        currentTrial.letter
+                      ) : wasPrev ? (
+                        <span className="text-[10px] font-sans font-medium tracking-wide">
+                          prev ({previousTrial.letter})
+                        </span>
+                      ) : (
+                        ''
+                      )}
                     </div>
                   );
                 })}
               </div>
+
+              <div className="w-64 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-cyan-500 transition-all duration-100"
+                  style={{ width: `${stepProgressPct}%` }}
+                />
+              </div>
             </div>
 
             <div className="md:col-span-6 space-y-4">
-              <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Step {step + 1}/{TOTAL_TRIALS} · Hits {hits} · False Alarms {falseAlarms}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  Turn {step + 1}/{TOTAL_TRIALS} · Hits {hits}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaused((p) => !p)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                    {paused ? 'Resume' : 'Pause'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={advanceStep}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Next Turn
+                  </button>
+                </div>
               </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -1217,7 +1289,7 @@ const ChromaticOrbitNBackGame: React.FC<{
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131D2D] hover:border-cyan-400 disabled:opacity-40'
                   }`}
                 >
-                  Position Match (Key A)
+                  Same Tile (Key A)
                 </button>
                 <button
                   type="button"
@@ -1229,10 +1301,12 @@ const ChromaticOrbitNBackGame: React.FC<{
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131D2D] hover:border-violet-400 disabled:opacity-40'
                   }`}
                 >
-                  Color & Letter (Key L)
+                  Same Letter (Key L)
                 </button>
               </div>
-              <div className="h-6 text-xs font-medium text-teal-600 dark:text-teal-300">{feedback}</div>
+              <div className="min-h-6 text-xs font-medium text-teal-600 dark:text-teal-300">
+                {paused ? 'Paused — take your time, then click Resume.' : feedback}
+              </div>
             </div>
           </div>
         )}

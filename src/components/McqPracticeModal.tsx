@@ -35,10 +35,12 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<number, 'A' | 'B' | 'C' | 'D'>>({});
+  const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [attemptedNumbers, setAttemptedNumbers] = useState<number[]>([]);
   const [savingNotes, setSavingNotes] = useState(false);
   const [savedNotesMsg, setSavedNotesMsg] = useState('');
+
+  const mcqKey = (q: PaperMcqSession['questions'][number]) => `${q.paperRef || ''}:${q.questionNumber}`;
 
   const loadMcqs = useCallback(
     async (docId: string, count: number, exclude: number[] = []) => {
@@ -85,17 +87,19 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
 
   const questions = session?.questions || [];
   const currentQ = questions[currentIndex];
-  const answeredCount = questions.filter((q) => Boolean(answers[q.questionNumber])).length;
+  const answeredCount = questions.filter((q) => Boolean(answers[mcqKey(q)])).length;
   const correctCount = questions.filter(
-    (q) => answers[q.questionNumber] && answers[q.questionNumber] === q.correctOption
+    (q) => answers[mcqKey(q)] && answers[mcqKey(q)] === q.correctOption
   ).length;
   const wrongQuestions = questions.filter(
-    (q) => answers[q.questionNumber] && answers[q.questionNumber] !== q.correctOption
+    (q) => answers[mcqKey(q)] && answers[mcqKey(q)] !== q.correctOption
   );
 
   const handleSelectOption = (option: 'A' | 'B' | 'C' | 'D') => {
-    if (!currentQ || answers[currentQ.questionNumber]) return;
-    setAnswers((prev) => ({ ...prev, [currentQ.questionNumber]: option }));
+    if (!currentQ) return;
+    const key = mcqKey(currentQ);
+    if (answers[key]) return;
+    setAnswers((prev) => ({ ...prev, [key]: option }));
   };
 
   const handleSaveMistakesToNotes = async () => {
@@ -106,7 +110,7 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
       const content = wrongQuestions
         .map(
           (q) =>
-            `### Q${q.questionNumber} · ${q.topic}\n${q.questionText}\n- **Your Pick:** ${answers[q.questionNumber]} | **Correct Answer:** ${q.correctOption}\n- **Explanation:** ${q.explanation}`
+            `### Q${q.questionNumber} · ${q.topic}\n${q.questionText}\n- **Your Pick:** ${answers[mcqKey(q)]} | **Correct Answer:** ${q.correctOption}\n- **Explanation:** ${q.explanation}`
         )
         .join('\n\n');
 
@@ -211,13 +215,13 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {questions.map((q, idx) => {
-                    const chosen = answers[q.questionNumber];
+                    const chosen = answers[mcqKey(q)];
                     const isRight = chosen && chosen === q.correctOption;
                     const isWrong = chosen && chosen !== q.correctOption;
                     const active = idx === currentIndex;
                     return (
                       <button
-                        key={`${q.questionNumber}-${idx}`}
+                        key={`${mcqKey(q)}-${idx}`}
                         onClick={() => setCurrentIndex(idx)}
                         className={`px-2.5 py-1 text-xs font-mono rounded-lg border transition-colors ${
                           active
@@ -252,7 +256,7 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
                     <span className="font-mono font-semibold text-teal-700 dark:text-teal-300">
                       Question {currentQ.questionNumber}
                     </span>
-                    <span className="text-slate-500 dark:text-slate-400">{currentQ.topic}</span>
+                    <span className="text-slate-500 dark:text-slate-400 text-right">{currentQ.topic}</span>
                   </div>
 
                   <div className="p-4 rounded-xl bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
@@ -269,7 +273,8 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
                           : key === 'C'
                           ? currentQ.optionC
                           : currentQ.optionD;
-                      const picked = answers[currentQ.questionNumber];
+                      const qKey = mcqKey(currentQ);
+                      const picked = answers[qKey];
                       const isLocked = Boolean(picked);
                       const isCorrectOption = key === currentQ.correctOption;
                       const isPicked = picked === key;
@@ -311,12 +316,12 @@ export const McqPracticeModal: React.FC<McqPracticeModalProps> = ({
                     })}
                   </div>
 
-                  {answers[currentQ.questionNumber] && (
+                  {answers[mcqKey(currentQ)] && (
                     <div className="p-4 rounded-xl bg-teal-50/70 dark:bg-teal-950/25 border border-teal-200/80 dark:border-teal-900/60 space-y-1.5">
                       <div className="text-xs font-semibold text-teal-800 dark:text-teal-300">
-                        {answers[currentQ.questionNumber] === currentQ.correctOption
+                        {answers[mcqKey(currentQ)] === currentQ.correctOption
                           ? `Correct (${currentQ.correctOption})`
-                          : `Correct Answer: ${currentQ.correctOption} (You selected ${answers[currentQ.questionNumber]})`}
+                          : `Correct Answer: ${currentQ.correctOption} (You selected ${answers[mcqKey(currentQ)]})`}
                       </div>
                       <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                         {currentQ.explanation}

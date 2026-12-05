@@ -286,6 +286,7 @@ function initDatabase(database: DatabaseSync) {
     id TEXT PRIMARY KEY,
     qp_doc_id TEXT NOT NULL,
     ms_doc_id TEXT,
+    paper_ref TEXT NOT NULL DEFAULT '',
     question_number INTEGER NOT NULL,
     topic TEXT NOT NULL DEFAULT '',
     question_text TEXT NOT NULL,
@@ -296,11 +297,19 @@ function initDatabase(database: DatabaseSync) {
     correct_option TEXT NOT NULL,
     explanation TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(qp_doc_id, question_number),
+    UNIQUE(qp_doc_id, paper_ref, question_number),
     FOREIGN KEY (qp_doc_id) REFERENCES documents(id) ON DELETE CASCADE
   );
 
   CREATE INDEX IF NOT EXISTS idx_paper_mcq_cache_qp ON paper_mcq_cache(qp_doc_id);
+
+  CREATE TABLE IF NOT EXISTS focus_todos (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    subject_id TEXT,
+    completed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
   database
@@ -316,6 +325,40 @@ function initDatabase(database: DatabaseSync) {
 
   ensureColumn('notes', 'illustrated_note_json', 'TEXT');
   ensureColumn('documents', 'illustrated_note_json', 'TEXT');
+
+  const mcqCols = database.prepare('PRAGMA table_info(paper_mcq_cache)').all() as { name: string }[];
+  if (!mcqCols.some((c) => c.name === 'paper_ref')) {
+    database.exec(`
+      CREATE TABLE paper_mcq_cache_new (
+        id TEXT PRIMARY KEY,
+        qp_doc_id TEXT NOT NULL,
+        ms_doc_id TEXT,
+        paper_ref TEXT NOT NULL DEFAULT '',
+        question_number INTEGER NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        question_text TEXT NOT NULL,
+        option_a TEXT NOT NULL,
+        option_b TEXT NOT NULL,
+        option_c TEXT NOT NULL,
+        option_d TEXT NOT NULL,
+        correct_option TEXT NOT NULL,
+        explanation TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(qp_doc_id, paper_ref, question_number),
+        FOREIGN KEY (qp_doc_id) REFERENCES documents(id) ON DELETE CASCADE
+      );
+      INSERT INTO paper_mcq_cache_new (
+        id, qp_doc_id, ms_doc_id, paper_ref, question_number, topic, question_text,
+        option_a, option_b, option_c, option_d, correct_option, explanation, created_at
+      )
+      SELECT id, qp_doc_id, ms_doc_id, '', question_number, topic, question_text,
+        option_a, option_b, option_c, option_d, correct_option, explanation, created_at
+      FROM paper_mcq_cache;
+      DROP TABLE paper_mcq_cache;
+      ALTER TABLE paper_mcq_cache_new RENAME TO paper_mcq_cache;
+      CREATE INDEX IF NOT EXISTS idx_paper_mcq_cache_qp ON paper_mcq_cache(qp_doc_id);
+    `);
+  }
 
   // Repair any legacy past_paper documents whose category was overwritten or whose linked_paper_key used broad year_session_paper matching
   database.exec(`

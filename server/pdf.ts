@@ -175,7 +175,11 @@ export function parseCambridgeFilename(filename: string): ParsedCambridgePaperIn
   const codeMatch = lower.match(/\b(9\d{3})[_\-\s]/);
   const subjCode = codeMatch ? codeMatch[1] : '';
 
-  const sessionMatch = lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
+  const isCompiledRange =
+    /\b20\d{2}[\s_-]+(?:20)?\d{2}\b/.test(lower) ||
+    /\b(compiled|pack|all[\s_-]*variants|all[\s_-]*years|yearly|merged|combo)\b/.test(lower);
+
+  const sessionMatch = isCompiledRange ? null : lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
   let sessionToken = '';
   if (sessionMatch) {
     const sCode = sessionMatch[1];
@@ -185,8 +189,10 @@ export function parseCambridgeFilename(filename: string): ParsedCambridgePaperIn
     if (sCode === 'm') info.session = 'Feb/March';
     else if (sCode === 's') info.session = 'May/June';
     else if (sCode === 'w') info.session = 'Oct/Nov';
+  } else if (isCompiledRange) {
+    info.year = 'Compiled Pack';
   } else {
-    const yearMatch = lower.match(/20(2[1-9])/);
+    const yearMatch = lower.match(/20(2[0-9])/);
     if (yearMatch) info.year = `20${yearMatch[1]}`;
   }
 
@@ -216,6 +222,187 @@ export function parseCambridgeFilename(filename: string): ParsedCambridgePaperIn
   }
 
   return info;
+}
+
+export interface PaperSegment {
+  ref: string;
+  paperVariant: string;
+  sessionToken: string;
+  year: string;
+  startPage: number;
+  endPage: number;
+  text: string;
+}
+
+function detectPagePaperHeader(text: string): {
+  ref: string;
+  paperVariant: string;
+  sessionToken: string;
+  year: string;
+} | null {
+  // Exact Cambridge footer/header code like 9708/12/M/J/23, 9488/21/O/N/24, 9694/12/F/M/25
+  const codeMatch = text.match(/\b(9\d{3})\/(\d{1,2})\/([MFSONJ])\/([MJON])\/(\d{2})\b/i);
+  if (codeMatch) {
+    const subj = codeMatch[1];
+    const pv = codeMatch[2];
+    const s1 = codeMatch[3].toUpperCase();
+    const s2 = codeMatch[4].toUpperCase();
+    const yr = codeMatch[5];
+    const sessionCode = s1 === 'F' ? 'F/M' : s1 === 'M' && s2 === 'J' ? 'M/J' : 'O/N';
+    const sessionWord = sessionCode === 'F/M' ? 'Feb/March' : sessionCode === 'M/J' ? 'May/June' : 'Oct/Nov';
+    return {
+      ref: `${subj}/${pv} · ${sessionWord} 20${yr}`,
+      paperVariant: pv,
+      sessionToken: `${sessionCode}/${yr}`,
+      year: `20${yr}`,
+    };
+  }
+
+  // Cover/header match with "Paper 1/2" or "9708/12" + "May/June 2023"
+  const sessionYearMatch = text.match(/\b(February\/March|Feb\/March|May\/June|October\/November|Oct\/Nov)\s+(20\d{2})\b/i);
+  const pvNumMatch = text.match(/\b9\d{3}\/(\d{2})\b/);
+  if (sessionYearMatch && pvNumMatch) {
+    const rawSess = sessionYearMatch[1].toLowerCase();
+    const yr = sessionYearMatch[2].slice(2);
+    const sessionCode = rawSess.includes('feb') ? 'F/M' : rawSess.includes('may') ? 'M/J' : 'O/N';
+    const sessionWord = sessionCode === 'F/M' ? 'Feb/March' : sessionCode === 'M/J' ? 'May/June' : 'Oct/Nov';
+    return {
+      ref: `${pvNumMatch[0]} · ${sessionWord} ${sessionYearMatch[2]}`,
+      paperVariant: pvNumMatch[1],
+      sessionToken: `${sessionCode}/${yr}`,
+      year: sessionYearMatch[2],
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Splits a multi-paper compiled PDF (e.g. 2020–2026 all variants) into per-paper segments
+ * so question extraction and mark-scheme matching work accurately across the entire pack.
+ */
+export function extractPaperSegmentsFromPages(
+  pages: { page_number: number; content: string }[],
+  maxChunkChars = 34000
+): PaperSegment[] {
+  if (pages.length === 0) return [];
+
+  const groups: {
+    ref: string;
+    paperVariant: string;
+    sessionToken: string;
+    year: string;
+    pages: { page_number: number; content: string }[];
+  }[] = [];
+
+  for (const page of pages) {
+    const clean = page.content.replace(/[ \t]+/g, ' ').trim();
+    if (clean.length < 25 || /^\s*BLANK PAGE\s*$/i.test(clean)) continue;
+
+    const detected = detectPagePaperHeader(clean);
+    const isCoverPage = /READ THESE INSTRUCTIONS FIRST|INSTRUCTIONS.*Answer all questions|Cambridge International AS/i.test(
+      clean.slice(0, 600)
+    );
+
+    const current = groups[groups.length - 1];
+    if (detected) {
+      if (!current || current.ref !== detected.ref) {
+        groups.push({
+          ...detected,
+          pages: [{ page_number: page.page_number, content: clean }],
+        });
+      } else {
+        current.pages.push({ page_number: page.page_number, content: clean });
+      }
+    } else if (!current || (isCoverPage && current.pages.length >= 4)) {
+      groups.push({
+        ref: `Pages ${page.page_number}+`,
+        paperVariant: '',
+        sessionToken: '',
+        year: '',
+        pages: [{ page_number: page.page_number, content: clean }],
+      });
+    } else {
+      current.pages.push({ page_number: page.page_number, content: clean });
+    }
+  }
+
+  // Merge small leading fragments (<3 pages) with next or split oversized unrecognized groups into 12-page chunks
+  const finalSegments: PaperSegment[] = [];
+  for (const g of groups) {
+    if (g.pages.length > 22) {
+      for (let i = 0; i < g.pages.length; i += 12) {
+        const slice = g.pages.slice(i, i + 12);
+        const startP = slice[0].page_number;
+        const endP = slice[slice.length - 1].page_number;
+        let text = '';
+        for (const p of slice) {
+          const chunk = `[Page ${p.page_number}]\n${p.content}\n\n`;
+          if (text.length + chunk.length > maxChunkChars) break;
+          text += chunk;
+        }
+        finalSegments.push({
+          ref: g.sessionToken ? `${g.ref} (pp.${startP}-${endP})` : `Section pp.${startP}-${endP}`,
+          paperVariant: g.paperVariant,
+          sessionToken: g.sessionToken,
+          year: g.year,
+          startPage: startP,
+          endPage: endP,
+          text: text.trim(),
+        });
+      }
+    } else if (g.pages.length >= 2 || groups.length === 1) {
+      const startP = g.pages[0].page_number;
+      const endP = g.pages[g.pages.length - 1].page_number;
+      let text = '';
+      for (const p of g.pages) {
+        const chunk = `[Page ${p.page_number}]\n${p.content}\n\n`;
+        if (text.length + chunk.length > maxChunkChars) break;
+        text += chunk;
+      }
+      finalSegments.push({
+        ref: g.ref.startsWith('Pages ') ? `Section pp.${startP}-${endP}` : g.ref,
+        paperVariant: g.paperVariant,
+        sessionToken: g.sessionToken,
+        year: g.year,
+        startPage: startP,
+        endPage: endP,
+        text: text.trim(),
+      });
+    }
+  }
+
+  return finalSegments;
+}
+
+export function findMatchingSupportSegment(
+  qpSeg: PaperSegment,
+  supportPages: { page_number: number; content: string }[],
+  maxChars = 18000
+): string | null {
+  const supportSegs = extractPaperSegmentsFromPages(supportPages, maxChars);
+  if (supportSegs.length === 0) return null;
+
+  if (qpSeg.sessionToken && qpSeg.paperVariant) {
+    const exact = supportSegs.find(
+      (s) => s.sessionToken === qpSeg.sessionToken && s.paperVariant === qpSeg.paperVariant
+    );
+    if (exact) return `[Matched MS Section: ${exact.ref}]\n${exact.text}`;
+  }
+
+  if (qpSeg.sessionToken && qpSeg.year) {
+    const bySessionYear = supportSegs.find(
+      (s) => s.sessionToken === qpSeg.sessionToken && (!qpSeg.paperVariant || !s.paperVariant || s.paperVariant[0] === qpSeg.paperVariant[0])
+    );
+    if (bySessionYear) return `[Matched MS Section: ${bySessionYear.ref}]\n${bySessionYear.text}`;
+  }
+
+  if (qpSeg.year) {
+    const byYear = supportSegs.find((s) => s.year === qpSeg.year);
+    if (byYear) return `[Matched MS Section: ${byYear.ref}]\n${byYear.text}`;
+  }
+
+  return null;
 }
 
 export function buildLinkedPaperKey(params: {

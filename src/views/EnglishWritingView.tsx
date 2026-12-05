@@ -15,35 +15,8 @@ import { VocabBook, VocabLesson, VocabWord } from '../types';
 import { apiFetch, formatBytes } from '../utils/api';
 import { MarkdownView } from '../components/MarkdownView';
 
-const SENTENCE_FRAMES = [
-  {
-    purpose: 'Introducing Analytical Mechanisms (AO2)',
-    frames: [
-      'Consequently, a contraction in [X] precipitates a downward multiplier effect on [Y], thereby…',
-      'This mechanism operates through [channel]; however, its magnitude is contingent upon…',
-      'Rather than acting in isolation, [factor A] interacts with [factor B] to generate…',
-    ],
-  },
-  {
-    purpose: 'Signalling Sustained Evaluation (AO3)',
-    frames: [
-      'While this argument holds true under conditions of [X], it becomes less persuasive when [Y] is taken into account.',
-      'In the short run, [policy] may yield immediate stabilisation; nevertheless, in the long run…',
-      'The decisive criterion in weighing these competing interpretations is whether…',
-    ],
-  },
-  {
-    purpose: 'Critical Reasoning & Refutation (9694 / General)',
-    frames: [
-      'The author’s conclusion relies on the unstated assumption that…, which is vulnerable to the objection that…',
-      'Even if one concedes the premise that [X], it does not logically follow that [Y], because…',
-      'This analogy weakens upon closer scrutiny because [A] and [B] differ materially in…',
-    ],
-  },
-];
-
 export const EnglishWritingView: React.FC = () => {
-  const [tab, setTab] = useState<'vocab_tutor' | 'word_deck' | 'structures' | 'grammar' | 'refiner'>('vocab_tutor');
+  const [tab, setTab] = useState<'vocab_tutor' | 'word_deck' | 'refiner'>('vocab_tutor');
 
   // Vocabulary Books & Words State
   const [books, setBooks] = useState<VocabBook[]>([]);
@@ -295,8 +268,6 @@ export const EnglishWritingView: React.FC = () => {
         {[
           { id: 'vocab_tutor', label: 'AI Vocabulary Tutor & PDFs' },
           { id: 'word_deck', label: `My Extracted Words (${words.length})` },
-          { id: 'structures', label: 'Sentence Structures' },
-          { id: 'grammar', label: 'Formal British English' },
           { id: 'refiner', label: 'AI Writing Refiner' },
         ].map((t) => (
           <button
@@ -727,74 +698,7 @@ export const EnglishWritingView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: SENTENCE STRUCTURES */}
-      {tab === 'structures' && (
-        <div className="space-y-4">
-          {SENTENCE_FRAMES.map((grp) => (
-            <div
-              key={grp.purpose}
-              className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-3"
-            >
-              <h3 className="text-base font-semibold font-display text-slate-800 dark:text-slate-100">
-                {grp.purpose}
-              </h3>
-              <ul className="space-y-2">
-                {grp.frames.map((f, i) => (
-                  <li
-                    key={i}
-                    className="p-3 rounded-lg bg-slate-100/75 dark:bg-slate-900/60 border border-slate-200/80/70 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-300"
-                  >
-                    {f}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* TAB 4: FORMAL BRITISH ENGLISH */}
-      {tab === 'grammar' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {[
-            {
-              title: 'British Spelling & Conventions',
-              points: [
-                'Consistently use -ise/-yse endings: analyse, subsidise, privatise, characterise, emphasise.',
-                'Use British orthography: labour, behaviour, programme, equilibrium, centre, defence.',
-                'Avoid colloquial contractions (write "cannot", "does not", "will not" instead of "can\'t" or "won\'t").',
-                'Prefer impersonal academic constructions ("It may be argued that…") over casual first-person filler.',
-              ],
-            },
-            {
-              title: 'Punctuation for Analytical Precision',
-              points: [
-                'Semicolons (;): Link two closely related independent clauses—especially effective before conjunctive adverbs ("…shifts inward; consequently, real output contracts.").',
-                'Colons (:): Introduce an explanation, definition, or formal list after a complete clause.',
-                'Non-defining relative clauses: Set off supplementary remarks with paired commas.',
-                'Signposting paragraphs: Open every body paragraph with a clear claim, trace the causal mechanism, and close with an evaluative caveat.',
-              ],
-            },
-          ].map((card) => (
-            <div
-              key={card.title}
-              className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-3"
-            >
-              <h3 className="text-base font-semibold font-display text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                {card.title}
-              </h3>
-              <ul className="list-disc pl-5 space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {card.points.map((pt, i) => (
-                  <li key={i}>{pt}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* TAB 5: AI ACADEMIC WRITING REFINER */}
+      {/* TAB 3: AI ACADEMIC WRITING REFINER */}
       {tab === 'refiner' && (
         <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-5">
           <div>

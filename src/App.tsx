@@ -4,7 +4,6 @@ import {
   Brain,
   CalendarRange,
   Clock,
-  GraduationCap,
   HardDrive,
   Home,
   Menu,
@@ -27,7 +26,6 @@ import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
 import { DashboardView, WorkspaceRoute } from './views/DashboardView';
 import { EnglishWritingView } from './views/EnglishWritingView';
 import { EssayStudioView } from './views/EssayStudioView';
-import { ExamTipsView } from './views/ExamTipsView';
 import { IqGamesView } from './views/IqGamesView';
 import { LectureLibraryView } from './views/LectureLibraryView';
 import { NotesLibraryView } from './views/NotesLibraryView';
@@ -115,8 +113,6 @@ export default function App() {
         return 'Stored AI Notes';
       case 'english':
         return 'Vocabulary & Academic English';
-      case 'exam_tips':
-        return 'Examination Tips & Strategies';
       case 'iq_games':
         return 'IQ Level Games';
       case 'focus':
@@ -250,10 +246,6 @@ export default function App() {
             <button onClick={() => navigateTo({ view: 'english' })} className={navItemClass(route.view === 'english')}>
               <BookOpen className="w-4 h-4 shrink-0" />
               <span>Vocabulary & English</span>
-            </button>
-            <button onClick={() => navigateTo({ view: 'exam_tips' })} className={navItemClass(route.view === 'exam_tips')}>
-              <GraduationCap className="w-4 h-4 shrink-0" />
-              <span>Exam Tips & Strategies</span>
             </button>
             <button
               onClick={() => navigateTo({ view: 'iq_games' })}
@@ -454,8 +446,6 @@ export default function App() {
               )}
 
               {route.view === 'english' && <EnglishWritingView />}
-
-              {route.view === 'exam_tips' && <ExamTipsView />}
 
               {route.view === 'iq_games' && (
                 <IqGamesView

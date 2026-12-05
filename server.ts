@@ -466,7 +466,7 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
     const createdDocs: unknown[] = [];
     const pendingBgTasks: (() => Promise<void>)[] = [];
-    const maxBgPage = process.env.RENDER ? 150 : 1000;
+    const maxBgPage = 900;
 
     for (const file of files) {
       const docId = crypto.randomUUID();
@@ -841,6 +841,15 @@ app.post('/api/subjects/:id/syllabus/analyze', async (req, res) => {
   }
 });
 
+app.delete('/api/subjects/:id/syllabus', (req, res) => {
+  try {
+    db.prepare('DELETE FROM syllabus_topics WHERE subject_id = ?').run(req.params.id);
+    res.json({ cleared: true });
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
 // 4. Essay Practice Studio (Steps 1–7)
 app.get('/api/essays', (req, res) => {
   try {
@@ -972,8 +981,8 @@ app.post('/api/essays/random-question', async (req, res) => {
       subjectId,
       picked.syllabusTopic || '',
       picked.questionText,
-      chosenQp.year || 'Unspecified',
-      chosenQp.session || 'Unspecified',
+      picked.year || chosenQp.year || 'Unspecified',
+      picked.session || chosenQp.session || 'Unspecified',
       chosenQp.paper_number || 'Paper',
       chosenQp.variant || '-',
       picked.marks || 0,
@@ -1950,6 +1959,76 @@ app.post('/api/focus', (req, res) => {
   }
 });
 
+// 8b. Focus Timer To-Do List
+app.get('/api/todos', (_req, res) => {
+  try {
+    const rows = db
+      .prepare('SELECT * FROM focus_todos ORDER BY completed ASC, created_at DESC')
+      .all() as Record<string, unknown>[];
+    res.json(
+      rows.map((r) => ({
+        ...r,
+        completed: Number(r.completed) === 1,
+      }))
+    );
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
+app.post('/api/todos', (req, res) => {
+  try {
+    const { title, subject_id } = req.body as { title?: string; subject_id?: string | null };
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) {
+      res.status(400).json({ error: 'Task title is required.' });
+      return;
+    }
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO focus_todos (id, title, subject_id, completed) VALUES (?, ?, ?, 0)').run(
+      id,
+      cleanTitle,
+      subject_id || null
+    );
+    const created = db.prepare('SELECT * FROM focus_todos WHERE id = ?').get(id) as Record<string, unknown>;
+    res.status(201).json({ ...created, completed: Number(created.completed) === 1 });
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
+app.patch('/api/todos/:id', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM focus_todos WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'To-do task not found.' });
+      return;
+    }
+    const completed =
+      req.body?.completed !== undefined ? (req.body.completed ? 1 : 0) : Number(existing.completed);
+    const title =
+      req.body?.title !== undefined && String(req.body.title).trim()
+        ? String(req.body.title).trim()
+        : String(existing.title);
+    db.prepare('UPDATE focus_todos SET completed = ?, title = ? WHERE id = ?').run(completed, title, req.params.id);
+    const updated = db.prepare('SELECT * FROM focus_todos WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+    res.json({ ...updated, completed: Number(updated.completed) === 1 });
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
+app.delete('/api/todos/:id', (req, res) => {
+  try {
+    db.prepare('DELETE FROM focus_todos WHERE id = ?').run(req.params.id);
+    res.json({ deleted: true });
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
 // 9. AI Study Assistant
 app.get('/api/assistant/messages', (req, res) => {
   try {
@@ -2098,7 +2177,7 @@ app.post('/api/vocab/books/upload', upload.array('files', 10), async (req, res) 
 
     const createdBooks: unknown[] = [];
     const pendingBgTasks: (() => Promise<void>)[] = [];
-    const maxBgPage = process.env.RENDER ? 150 : 1000;
+    const maxBgPage = 600;
 
     for (const file of files) {
       const bookId = crypto.randomUUID();
@@ -2685,7 +2764,11 @@ function buildIllustratedMonthsSummary(
   return months.map((m, idx) => {
     const totalItems = Math.max(1, m.items.length);
     const hasRevision = m.items.some((i) => i.priority === 'revision');
-    const phase = hasRevision ? 'revision' : idx === 0 ? 'foundation' : 'consolidation';
+    const phase: 'foundation' | 'consolidation' | 'revision' = hasRevision
+      ? 'revision'
+      : idx === 0
+      ? 'foundation'
+      : 'consolidation';
 
     const bySubject = new Map<string, typeof m.items>();
     for (const it of m.items) {
@@ -2988,26 +3071,119 @@ app.post('/api/planner/chat', async (req, res) => {
       });
     }
 
-    const normalizedIllustrated = (aiResult.illustratedMonths || []).map((m) => ({
-      ...m,
-      phase: m.phase === 'foundation' || m.phase === 'revision' ? m.phase : 'consolidation',
-      subjectBreakdown: (m.subjectBreakdown || []).map((sb) => {
-        const sid = resolvePlannerSubjectId(sb.subjectId, allSubjects);
-        const subj = allSubjects.find((s) => s.id === sid);
-        return {
-          ...sb,
-          subjectId: sid,
-          subjectName: sb.subjectName || (subj ? `${subj.name} (${subj.code})` : sid),
+    let normalizedIllustrated = (aiResult.illustratedMonths || [])
+      .filter((m) => m && m.monthLabel && Array.isArray(m.subjectBreakdown))
+      .map((m) => ({
+        ...m,
+        phase: m.phase === 'foundation' || m.phase === 'revision' ? m.phase : ('consolidation' as const),
+        subjectBreakdown: (m.subjectBreakdown || []).map((sb) => {
+          const sid = resolvePlannerSubjectId(sb.subjectId, allSubjects);
+          const subj = allSubjects.find((s) => s.id === sid);
+          return {
+            ...sb,
+            subjectId: sid,
+            subjectName: sb.subjectName || (subj ? `${subj.name} (${subj.code})` : sid),
+          };
+        }),
+      }));
+
+    // Fallback synthesis: if Gemini updated a plan without filling illustratedMonths, build visual months from updatedPlan
+    if (normalizedIllustrated.length === 0 && aiResult.updatedPlan?.months && aiResult.updatedPlan.months.length > 0) {
+      normalizedIllustrated = buildIllustratedMonthsSummary(aiResult.updatedPlan.months, allSubjects, cleanHours);
+    }
+
+    // Second fallback: if we still have no illustrated months but there IS an active plan, build visual months from currentItems
+    if (normalizedIllustrated.length === 0 && currentItems.length > 0) {
+      const monthMap = new Map<
+        string,
+        {
+          monthKey: string;
+          monthLabel: string;
+          milestoneFocus: string;
+          items: { subjectId: string; syllabusTopicCode: string; topicTitle: string; priority: string }[];
+        }
+      >();
+      for (const it of currentItems) {
+        const cur = monthMap.get(it.month_key) || {
+          monthKey: it.month_key,
+          monthLabel: it.month_label || it.month_key,
+          milestoneFocus: it.milestone_focus || '',
+          items: [],
         };
-      }),
-    }));
+        cur.items.push({
+          subjectId: it.subject_id,
+          syllabusTopicCode: it.syllabus_topic_code,
+          topicTitle: it.topic_title,
+          priority: it.priority,
+        });
+        monthMap.set(it.month_key, cur);
+      }
+      normalizedIllustrated = buildIllustratedMonthsSummary(Array.from(monthMap.values()), allSubjects, cleanHours);
+    }
+
+    // Third fallback: if no plan exists yet AND exam dates exist, generate a real roadmap now so chat is never blank
+    let extraReply = '';
+    if (normalizedIllustrated.length === 0 && !createdPlanId) {
+      const latestExamRows = db
+        .prepare(
+          `SELECT e.subject_id, e.exam_date, e.paper_label, e.target_grade, s.name as subject_name, s.code as subject_code
+           FROM exam_schedules e
+           JOIN subjects s ON s.id = e.subject_id
+           ORDER BY e.exam_date ASC`
+        )
+        .all() as {
+        subject_id: string;
+        exam_date: string;
+        paper_label: string;
+        target_grade: string;
+        subject_name: string;
+        subject_code: string;
+      }[];
+
+      if (latestExamRows.length > 0) {
+        const generated = await generateMonthlyStudyPlan({
+          startDate: cleanStart,
+          hoursPerWeek: cleanHours,
+          examEntries: latestExamRows.map((r) => ({
+            subjectId: r.subject_id,
+            subjectCode: r.subject_code,
+            subjectName: r.subject_name,
+            examDate: r.exam_date,
+            paperLabel: r.paper_label,
+            targetGrade: r.target_grade,
+          })),
+        });
+        if (generated.months && generated.months.length > 0) {
+          createdPlanId = persistStudyPlanRecord({
+            title: generated.title,
+            startDate: cleanStart,
+            hoursPerWeek: cleanHours,
+            summary: generated.summary,
+            strategyNotes: generated.strategyNotes,
+            months: generated.months,
+            allSubjects,
+          });
+          normalizedIllustrated = buildIllustratedMonthsSummary(generated.months, allSubjects, cleanHours);
+          extraReply = generated.summary
+            ? `${generated.summary}\n\n**Pacing Strategy:** ${generated.strategyNotes}`
+            : '';
+        }
+      }
+    }
+
+    const finalReply =
+      (aiResult.reply || '').trim() ||
+      extraReply ||
+      (normalizedIllustrated.length > 0
+        ? `Mapped ${normalizedIllustrated.length} monthly milestones across your Cambridge AS Level subjects below.`
+        : 'Please click **Edit Exam Dates** above to enter your target exam dates (or tell me your exam dates right here) so I can generate and illustrate your monthly goals.');
 
     db.prepare(
       'INSERT INTO study_planner_messages (id, role, content, illustrated_months_json, plan_id) VALUES (?, ?, ?, ?, ?)'
     ).run(
       crypto.randomUUID(),
       'assistant',
-      aiResult.reply || 'Here is an illustration of your monthly Cambridge AS Level goals.',
+      finalReply,
       JSON.stringify(normalizedIllustrated),
       createdPlanId
     );

@@ -3,6 +3,11 @@ import fs from 'node:fs/promises';
 import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentResponse } from '@google/genai';
 import { ensureUploadFileAvailable } from './backup.ts';
 import { db } from './db.ts';
+import {
+  extractPaperSegmentsFromPages,
+  extractPdfPageRangeBatched,
+  findMatchingSupportSegment,
+} from './pdf.ts';
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -40,6 +45,39 @@ function parseGeminiJson<T>(raw: string | undefined, fallback: T): T {
   try {
     return JSON.parse(cleaned) as T;
   } catch {
+    // Attempt extracting JSON object/array slice if extra prose surrounded it
+    const firstBrace = cleaned.indexOf('{');
+    const firstBracket = cleaned.indexOf('[');
+    const startIdx =
+      firstBrace === -1
+        ? firstBracket
+        : firstBracket === -1
+        ? firstBrace
+        : Math.min(firstBrace, firstBracket);
+    if (startIdx >= 0) {
+      const candidate = cleaned.slice(startIdx);
+      const lastChar = candidate[0] === '[' ? ']' : '}';
+      const endIdx = candidate.lastIndexOf(lastChar);
+      if (endIdx > 0) {
+        try {
+          return JSON.parse(candidate.slice(0, endIdx + 1)) as T;
+        } catch {
+          // continue to string extraction fallback
+        }
+      }
+      // Recover partial `reply` field if object truncated after reply
+      if (typeof (fallback as Record<string, unknown>)?.reply === 'string') {
+        const replyMatch = candidate.match(/"reply"\s*:\s*"((?:\\.|[^"\\])*)"/);
+        if (replyMatch) {
+          try {
+            const recoveredReply = JSON.parse(`"${replyMatch[1]}"`) as string;
+            return { ...(fallback as object), reply: recoveredReply } as T;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
     return fallback;
   }
 }
@@ -253,13 +291,71 @@ async function buildDocumentPart(
   return { doc, textPart: `Document "${doc.title}":\n${text || '(No extractable text)'}`, pdfInlinePart: null };
 }
 
+async function ensureDocPagesExtracted(documentId: string, maxPages = 160): Promise<void> {
+  const doc = db
+    .prepare('SELECT id, file_path, mime_type, page_count FROM documents WHERE id = ?')
+    .get(documentId) as
+    | { id: string; file_path: string | null; mime_type: string | null; page_count: number }
+    | undefined;
+  if (!doc || !doc.file_path || doc.mime_type !== 'application/pdf') return;
+
+  const maxSaved = (
+    db
+      .prepare('SELECT COALESCE(MAX(page_number), 0) as mp FROM document_pages WHERE document_id = ?')
+      .get(documentId) as { mp: number }
+  ).mp;
+  const targetStop = doc.page_count > 0 ? Math.min(doc.page_count, maxPages) : maxPages;
+  if (maxSaved >= targetStop) return;
+
+  try {
+    const insertPage = db.prepare(
+      'INSERT INTO document_pages (id, document_id, page_number, content) VALUES (?, ?, ?, ?)'
+    );
+    await extractPdfPageRangeBatched(
+      doc.file_path,
+      maxSaved + 1,
+      40,
+      (batch) => {
+        const exists = db.prepare('SELECT id FROM documents WHERE id = ?').get(documentId);
+        if (!exists) return false;
+        db.exec('BEGIN');
+        try {
+          for (const p of batch) {
+            if (p.text) {
+              const dup = db
+                .prepare('SELECT 1 FROM document_pages WHERE document_id = ? AND page_number = ? LIMIT 1')
+                .get(documentId, p.pageNumber);
+              if (!dup) {
+                insertPage.run(crypto.randomUUID(), documentId, p.pageNumber, p.text);
+              }
+            }
+          }
+          db.exec('COMMIT');
+        } catch {
+          db.exec('ROLLBACK');
+          return false;
+        }
+        return true;
+      },
+      targetStop
+    );
+  } catch {
+    // Continue gracefully with already indexed pages
+  }
+}
+
 export async function analyzeSyllabusDocument(subjectName: string, subjectCode: string, documentId: string) {
   const ai = getClient();
-  const { textPart, pdfInlinePart } = await buildDocumentPart(documentId, 90000);
+  await ensureDocPagesExtracted(documentId, 160);
+  const { textPart, pdfInlinePart } = await buildDocumentPart(documentId, 145000);
 
-  const prompt = `You are a Cambridge International AS Level curriculum specialist for ${subjectName} (${subjectCode}).
-Analyse the uploaded official Cambridge syllabus document below and extract ONLY the Cambridge International AS Level topics and subtopics (do not invent topics outside the uploaded syllabus, and distinguish AS Level content from A2-only content if both appear).
-Organise the syllabus cleanly into ordered topics with syllabus topic codes, concise descriptions, and detailed subtopics with learning objectives.`;
+  const prompt = `You are extracting the exact official Cambridge International AS Level syllabus structure for ${subjectName} (${subjectCode}) directly from the uploaded Cambridge syllabus PDF below.
+
+STRICT FIDELITY RULES (CRITICAL):
+1. Extract ONLY the topics, subtopics, and learning content that explicitly appear inside THIS uploaded PDF for AS Level.
+2. NEVER invent, guess, infer, expand, or import extra chapters/details from textbooks or external knowledge.
+3. If the document covers both AS Level and A Level (A2), include ONLY the AS Level sections and omit A2-only sections.
+4. Preserve the exact official Cambridge topic numbers/codes, exact topic titles, and faithful subtopic/content wording directly from the syllabus PDF.`;
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -273,15 +369,16 @@ Organise the syllabus cleanly into ordered topics with syllabus topic codes, con
       contents: { parts },
       config: {
         ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 8192,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
           items: {
             type: Type.OBJECT,
             properties: {
-              topic_code: { type: Type.STRING, description: 'Official syllabus section/topic number e.g. 1, 1.1, Section A' },
-              title: { type: Type.STRING, description: 'Topic title as stated in syllabus' },
-              description: { type: Type.STRING, description: 'Brief overview of this AS Level topic' },
+              topic_code: { type: Type.STRING, description: 'Exact official syllabus section/topic number from the PDF, e.g. 1, 1.1, Section A' },
+              title: { type: Type.STRING, description: 'Exact topic title written in the uploaded syllabus PDF' },
+              description: { type: Type.STRING, description: 'Concise 1-sentence summary strictly reflecting what the syllabus PDF states under this topic' },
               subtopics: {
                 type: Type.ARRAY,
                 items: {
@@ -344,9 +441,58 @@ export async function selectRandomEssayQuestion(params: {
   previousQuestions: string[];
 }) {
   const ai = getClient();
-  const qp = await buildDocumentPart(params.qpDocId, 60000);
-  const ms = params.msDocId ? await buildDocumentPart(params.msDocId, 60000) : null;
-  const er = params.erDocId ? await buildDocumentPart(params.erDocId, 45000) : null;
+  const qpPages = db
+    .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+    .all(params.qpDocId) as { page_number: number; content: string }[];
+
+  let qp: { textPart: string; pdfInlinePart: { inlineData: { mimeType: string; data: string } } | null };
+  let ms: { textPart: string; pdfInlinePart: { inlineData: { mimeType: string; data: string } } | null } | null = null;
+  let er: { textPart: string; pdfInlinePart: { inlineData: { mimeType: string; data: string } } | null } | null = null;
+  let detectedPaperMeta: { year?: string; session?: string } = {};
+
+  if (qpPages.length > 20) {
+    // Compiled Multi-Year Pack: sample one concrete paper section and match its exact MS/ER section
+    const segments = extractPaperSegmentsFromPages(qpPages, 38000);
+    const pickedSeg = segments.length > 0 ? segments[Math.floor(Math.random() * segments.length)] : null;
+    if (pickedSeg) {
+      detectedPaperMeta = {
+        year: pickedSeg.year || undefined,
+        session: pickedSeg.sessionToken || undefined,
+      };
+      qp = {
+        textPart: `Compiled Question Paper Pack — Selected Paper: ${pickedSeg.ref}\n${pickedSeg.text}`,
+        pdfInlinePart: null,
+      };
+
+      if (params.msDocId) {
+        const msPages = db
+          .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+          .all(params.msDocId) as { page_number: number; content: string }[];
+        const matchedMs = msPages.length > 20 ? findMatchingSupportSegment(pickedSeg, msPages, 28000) : null;
+        ms = matchedMs
+          ? { textPart: matchedMs, pdfInlinePart: null }
+          : await buildDocumentPart(params.msDocId, 60000);
+      }
+
+      if (params.erDocId) {
+        const erPages = db
+          .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+          .all(params.erDocId) as { page_number: number; content: string }[];
+        const matchedEr = erPages.length > 20 ? findMatchingSupportSegment(pickedSeg, erPages, 22000) : null;
+        er = matchedEr
+          ? { textPart: matchedEr, pdfInlinePart: null }
+          : await buildDocumentPart(params.erDocId, 45000);
+      }
+    } else {
+      qp = await buildDocumentPart(params.qpDocId, 60000);
+      ms = params.msDocId ? await buildDocumentPart(params.msDocId, 60000) : null;
+      er = params.erDocId ? await buildDocumentPart(params.erDocId, 45000) : null;
+    }
+  } else {
+    qp = await buildDocumentPart(params.qpDocId, 60000);
+    ms = params.msDocId ? await buildDocumentPart(params.msDocId, 60000) : null;
+    er = params.erDocId ? await buildDocumentPart(params.erDocId, 45000) : null;
+  }
 
   const syllabusList =
     params.syllabusTopics.length > 0
@@ -402,6 +548,8 @@ ${avoidList}`,
             marks: { type: Type.INTEGER, description: 'Available marks for this question' },
             markSchemeExtract: { type: Type.STRING, description: 'Exact official mark scheme content for this question' },
             examinerReportExtract: { type: Type.STRING, description: 'Examiner report observations for this question if present' },
+            year: { type: Type.STRING, description: '4-digit exam year printed on that paper if visible' },
+            session: { type: Type.STRING, description: 'May/June, Oct/Nov, or Feb/March if visible' },
           },
           required: ['questionText', 'syllabusTopic', 'marks', 'markSchemeExtract', 'examinerReportExtract'],
         },
@@ -409,13 +557,15 @@ ${avoidList}`,
     })
   );
 
-  return parseGeminiJson(response.text, {
+  const result = parseGeminiJson(response.text, {
     questionText: '',
     questionNumber: '',
     syllabusTopic: '',
     marks: 0,
     markSchemeExtract: '',
     examinerReportExtract: '',
+    year: '',
+    session: '',
   }) as {
     questionText: string;
     questionNumber?: string;
@@ -423,6 +573,13 @@ ${avoidList}`,
     marks: number;
     markSchemeExtract: string;
     examinerReportExtract: string;
+    year?: string;
+    session?: string;
+  };
+  return {
+    ...result,
+    year: result.year || detectedPaperMeta.year || '',
+    session: result.session || detectedPaperMeta.session || '',
   };
 }
 
@@ -1097,11 +1254,11 @@ Extract up to 18 high-value vocabulary words or academic idioms DIRECTLY from th
 ${avoidList}
 
 For each extracted word:
-- Preserve the word exactly as it appears in the book.
-- Give a crisp British English academic definition.
+- Preserve the "word" exactly as it appears in the book.
+- CRITICAL DEFINITION RULE FOR "meaning": Copy the EXACT verbatim definition/meaning printed in the uploaded document ("${params.bookTitle}") word-for-word! Do NOT paraphrase, reword, or substitute an outside dictionary definition. Only if the word appears in running prose without an explicit printed definition, give a brief gloss clearly reflecting the document's exact usage.
 - Write an interesting, vivid "memory_hook" (etymology, root story, memorable contrast, or mental image so it is genuinely engaging to learn).
-- Write a sharp "example_sentence".
-- Write an "as_level_context" showing specifically how to deploy the word in an Economics, Islamic Studies, or Thinking Skills AS Level essay!
+- Write a sharp "example_sentence" (or copy the book's example sentence if printed).
+- Write an "as_level_context" showing specifically how to deploy the word in an Economics, Islamic Studies, or Thinking Skills AS Level essay.
 - Record the exact "source_page" number where it appeared.`,
     },
   ];
@@ -1370,13 +1527,18 @@ export async function generateMonthlyStudyPlan(params: {
     if (parsedTopics.length > 0) {
       syllabusText = parsedTopics
         .map((t) => {
-          let subs: { title: string; details?: string }[] = [];
+          let subs: { code?: string; title: string; details?: string; objectives?: string[] }[] = [];
           try {
             subs = JSON.parse(t.subtopics_json || '[]');
           } catch {
             subs = [];
           }
-          const subLine = subs.map((s) => `  - ${s.title}${s.details ? `: ${s.details}` : ''}`).join('\n');
+          const subLine = subs
+            .map((s) => {
+              const obj = Array.isArray(s.objectives) && s.objectives.length > 0 ? `: ${s.objectives.slice(0, 3).join('; ')}` : s.details ? `: ${s.details}` : '';
+              return `  - ${s.code ? `${s.code} ` : ''}${s.title}${obj}`;
+            })
+            .join('\n');
           return `[${t.topic_code}] ${t.title} — ${t.description}\n${subLine}`;
         })
         .join('\n');
@@ -1386,11 +1548,11 @@ export async function generateMonthlyStudyPlan(params: {
         .get(entry.subjectId) as { id: string; title: string } | undefined;
 
       if (sylDoc) {
-        const extracted = getDocumentText(sylDoc.id, 20000);
+        const extracted = getDocumentText(sylDoc.id, 18000);
         if (extracted.length >= 250) {
           syllabusText = `Uploaded Syllabus PDF "${sylDoc.title}":\n${extracted}`;
         } else {
-          const built = await buildDocumentPart(sylDoc.id, 20000);
+          const built = await buildDocumentPart(sylDoc.id, 18000);
           syllabusText = built.textPart;
           if (built.pdfInlinePart) {
             pdfParts.push({ text: `Syllabus PDF for ${entry.subjectName} (${entry.subjectCode}):` });
@@ -1438,6 +1600,8 @@ Rules for building the Monthly Study Plan:
       model,
       contents: { parts: contents },
       config: {
+        ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 8192,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1547,7 +1711,6 @@ export async function chatWithStudyPlanner(params: {
   const ai = getClient();
 
   const syllabusSummaries: string[] = [];
-  const pdfParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
   for (const subj of params.subjects) {
     const parsedTopics = db
@@ -1565,21 +1728,12 @@ export async function chatWithStudyPlanner(params: {
         .get(subj.id) as { id: string; title: string } | undefined;
 
       if (sylDoc) {
-        const extracted = getDocumentText(sylDoc.id, 12000);
-        if (extracted.length >= 250) {
-          syllabusSummaries.push(
-            `Subject "${subj.name}" (${subj.code}) [subjectId="${subj.id}"] Syllabus PDF "${sylDoc.title}":\n${extracted}`
-          );
-        } else {
-          const built = await buildDocumentPart(sylDoc.id, 12000);
-          syllabusSummaries.push(
-            `Subject "${subj.name}" (${subj.code}) [subjectId="${subj.id}"] Syllabus:\n${built.textPart}`
-          );
-          if (built.pdfInlinePart) {
-            pdfParts.push({ text: `Syllabus PDF for ${subj.name} (${subj.code}):` });
-            pdfParts.push(built.pdfInlinePart);
-          }
-        }
+        const extracted = getDocumentText(sylDoc.id, 10000);
+        syllabusSummaries.push(
+          extracted.length >= 120
+            ? `Subject "${subj.name}" (${subj.code}) [subjectId="${subj.id}"] Syllabus PDF "${sylDoc.title}":\n${extracted}`
+            : `Subject "${subj.name}" (${subj.code}) [subjectId="${subj.id}"]: Syllabus PDF "${sylDoc.title}" uploaded — use official Cambridge AS Level ${subj.name} (${subj.code}) topics.`
+        );
       } else {
         syllabusSummaries.push(
           `Subject "${subj.name}" (${subj.code}) [subjectId="${subj.id}"]: Use official Cambridge International AS Level ${subj.name} (${subj.code}) syllabus topics.`
@@ -1614,7 +1768,7 @@ export async function chatWithStudyPlanner(params: {
       : 'No exam dates saved yet.';
 
   const historyText = params.history
-    .slice(-8)
+    .slice(-6)
     .map((m) => `${m.role === 'user' ? 'Student' : 'Study Planner AI'}: ${m.content}`)
     .join('\n\n');
 
@@ -1628,7 +1782,7 @@ Saved Exam Dates:
 ${examContext}
 
 Available Month Windows (if exam dates are set):
-${monthWindows.length > 0 ? monthWindows.map((m) => `- ${m.monthKey} (${m.monthLabel})`).join('\n') : 'Determine sensible monthly windows if the student specifies exam dates in their message.'}
+${monthWindows.length > 0 ? monthWindows.map((m) => `- ${m.monthKey} (${m.monthLabel})`).join('\n') : 'Determine sensible 3-6 monthly windows starting from ' + params.startDate + ' if no exam dates are specified.'}
 
 Syllabi Across All 3 Subjects:
 ${syllabusSummaries.join('\n\n')}
@@ -1640,8 +1794,8 @@ ${historyText ? `Recent Chat History:\n${historyText}\n\n` : ''}Student's Latest
 "${params.userMessage}"
 
 INSTRUCTIONS:
-1. Respond warmly, clearly, and concisely in "reply" using helpful Markdown (bullet points or bold highlights where clear), grounded in their Cambridge AS Level syllabi and exam dates.
-2. Whenever the student asks about their monthly goals, roadmap, schedule, pacing, rebalancing, or provides/updates exam dates, populate "illustratedMonths" with vivid visual month cards showing:
+1. Respond warmly, clearly, and concisely in "reply" using helpful Markdown (bullet points or bold highlights where clear), grounded in their Cambridge AS Level syllabi and exam dates. Never just say "Here is an illustration" without also giving clear written guidance AND populating "illustratedMonths"!
+2. ALWAYS populate "illustratedMonths" (at least 2-6 month objects covering their active months) with vivid visual month cards showing:
    - monthKey ("YYYY-MM") & monthLabel (e.g. "January 2026")
    - phase: "foundation" | "consolidation" | "revision"
    - headlineGoal: crisp 1-sentence overarching goal for that month
@@ -1649,18 +1803,17 @@ INSTRUCTIONS:
    - checkpointTarget: concrete end-of-month milestone test/essay check
    - subjectBreakdown: entries for EVERY active subject (using EXACT subjectId: "${params.subjects.map((s) => s.id).join('", "')}") whose exam is not yet passed, with sharePercent (summing to ~100 across subjects in that month), a specific monthlyGoal sentence, and 2–4 keyTopics (syllabus topic codes/titles).
 3. If the student mentions any new or updated exam dates in their message, return them in "detectedExamDates" (YYYY-MM-DD).
-4. Set "shouldUpdatePlan" to true whenever the student asks to build, generate, rebuild, adjust, or rebalance their actual checklist—or if no active plan exists yet and exam dates are available/provided—and supply the complete "updatedPlan" object (title, summary, strategyNotes, months with detailed checklist items) so the interactive checklist syncs immediately. If the student is just asking a quick question about their existing goals (e.g., "Explain my March goals" or "How should I tackle this month?"), set "shouldUpdatePlan" to false and omit/leave "updatedPlan" minimal while still populating "illustratedMonths" to visually illustrate the answer!`;
+4. Set "shouldUpdatePlan" to true whenever the student asks to build, generate, rebuild, adjust, or rebalance their actual checklist—or if no active plan exists yet—and supply the complete "updatedPlan" object (title, summary, strategyNotes, months with detailed checklist items) so the interactive checklist syncs immediately. If the student is just asking a quick question about an existing plan, set "shouldUpdatePlan" to false.`;
 
-  const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
-    { text: prompt },
-    ...pdfParts,
-  ];
+  const contents: Array<{ text: string }> = [{ text: prompt }];
 
   const response = await callWithRetry((model) =>
     ai.models.generateContent({
       model,
       contents: { parts: contents },
       config: {
+        ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 8192,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -2234,6 +2387,7 @@ Style Rules (make it feel like a fun game show, NOT a dry school worksheet!):
 
 export interface Paper1McqItem {
   questionNumber: number;
+  paperRef?: string;
   topic: string;
   questionText: string;
   optionA: string;
@@ -2255,16 +2409,22 @@ export async function extractPaper1Mcqs(params: {
   const count = Math.max(3, Math.min(20, params.count ?? 10));
   const excludeSet = new Set(params.excludeNumbers ?? []);
 
-  // 1. Check persistent cache for matching (qpDocId, msDocId) so repeat openings / size switches never hit Gemini
+  const qpPages = db
+    .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+    .all(params.qpDocId) as { page_number: number; content: string }[];
+  const isCompiledPack = qpPages.length > 28;
+
+  // 1. Check persistent cache for matching (qpDocId, msDocId)
   const cachedRows = db
     .prepare(
-      `SELECT question_number, topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation
+      `SELECT paper_ref, question_number, topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation
        FROM paper_mcq_cache
        WHERE qp_doc_id = ?
          AND ((? IS NULL AND ms_doc_id IS NULL) OR ms_doc_id = ?)
-       ORDER BY question_number ASC`
+       ORDER BY created_at DESC, question_number ASC`
     )
     .all(params.qpDocId, params.msDocId ?? null, params.msDocId ?? null) as {
+    paper_ref: string;
     question_number: number;
     topic: string;
     question_text: string;
@@ -2276,11 +2436,31 @@ export async function extractPaper1Mcqs(params: {
     explanation: string;
   }[];
 
-  const cachedAvailable: Paper1McqItem[] = cachedRows
-    .filter((r) => !excludeSet.has(r.question_number))
-    .map((r) => ({
+  if (!isCompiledPack) {
+    const cachedAvailable: Paper1McqItem[] = cachedRows
+      .filter((r) => !excludeSet.has(r.question_number))
+      .map((r) => ({
+        questionNumber: r.question_number,
+        paperRef: r.paper_ref || undefined,
+        topic: r.topic,
+        questionText: r.question_text,
+        optionA: r.option_a,
+        optionB: r.option_b,
+        optionC: r.option_c,
+        optionD: r.option_d,
+        correctOption: r.correct_option,
+        explanation: r.explanation,
+      }));
+
+    if (cachedAvailable.length >= count) {
+      return { questions: cachedAvailable.slice(0, count) };
+    }
+  } else if (excludeSet.size === 0 && cachedRows.length >= count) {
+    // Initial opening of a compiled pack: serve cached set instantly if available
+    const initialSet = cachedRows.slice(0, count).map((r) => ({
       questionNumber: r.question_number,
-      topic: r.topic,
+      paperRef: r.paper_ref || undefined,
+      topic: r.paper_ref && !r.topic.includes(r.paper_ref) ? `${r.paper_ref} · ${r.topic}` : r.topic,
       questionText: r.question_text,
       optionA: r.option_a,
       optionB: r.option_b,
@@ -2289,24 +2469,62 @@ export async function extractPaper1Mcqs(params: {
       correctOption: r.correct_option,
       explanation: r.explanation,
     }));
-
-  if (cachedAvailable.length >= count) {
-    return { questions: cachedAvailable.slice(0, count) };
+    return { questions: initialSet };
   }
 
   const ai = getClient();
-  const qp = await buildDocumentPart(params.qpDocId, 44000, { compactPaper: true });
-  const ms = params.msDocId
-    ? await buildDocumentPart(params.msDocId, 16000, { compactPaper: true, isMarkScheme: true })
-    : null;
+  let targetPaperRef = '';
+  let qp: { textPart: string; pdfInlinePart: { inlineData: { mimeType: string; data: string } } | null };
+  let ms: { textPart: string; pdfInlinePart: { inlineData: { mimeType: string; data: string } } | null } | null = null;
+
+  if (isCompiledPack) {
+    const segments = extractPaperSegmentsFromPages(qpPages, 38000);
+    const cachedByRef = new Map<string, number>();
+    for (const r of cachedRows) {
+      cachedByRef.set(r.paper_ref, (cachedByRef.get(r.paper_ref) || 0) + 1);
+    }
+    const unsampled = segments.filter((s) => (cachedByRef.get(s.ref) || 0) < count);
+    const pool = unsampled.length > 0 ? unsampled : segments;
+    const chosenSeg = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+
+    if (chosenSeg) {
+      targetPaperRef = chosenSeg.ref;
+      qp = {
+        textPart: `Compiled Question Paper Pack — Paper Segment: ${chosenSeg.ref}\n${chosenSeg.text}`,
+        pdfInlinePart: null,
+      };
+      if (params.msDocId) {
+        const msPages = db
+          .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+          .all(params.msDocId) as { page_number: number; content: string }[];
+        const matchedMs = msPages.length > 20 ? findMatchingSupportSegment(chosenSeg, msPages, 16000) : null;
+        ms = matchedMs
+          ? { textPart: matchedMs, pdfInlinePart: null }
+          : await buildDocumentPart(params.msDocId, 16000, { compactPaper: true, isMarkScheme: true });
+      }
+    } else {
+      qp = await buildDocumentPart(params.qpDocId, 44000, { compactPaper: true });
+      ms = params.msDocId
+        ? await buildDocumentPart(params.msDocId, 16000, { compactPaper: true, isMarkScheme: true })
+        : null;
+    }
+  } else {
+    qp = await buildDocumentPart(params.qpDocId, 44000, { compactPaper: true });
+    ms = params.msDocId
+      ? await buildDocumentPart(params.msDocId, 16000, { compactPaper: true, isMarkScheme: true })
+      : null;
+  }
 
   const extractTarget = Math.min(20, Math.max(count, 15));
-  const allExcludeNumbers = Array.from(
-    new Set([...excludeSet, ...cachedRows.map((r) => r.question_number)])
-  );
+  const refCachedNums = cachedRows
+    .filter((r) => r.paper_ref === targetPaperRef)
+    .map((r) => r.question_number);
+  const allExcludeNumbers = isCompiledPack
+    ? Array.from(new Set(refCachedNums))
+    : Array.from(new Set([...excludeSet, ...cachedRows.map((r) => r.question_number)]));
   const excludeList =
     allExcludeNumbers.length > 0
-      ? `Avoid repeating these already-extracted question numbers if other questions remain in the paper: ${allExcludeNumbers.join(', ')}.`
+      ? `Avoid repeating these already-extracted question numbers if other questions remain in this paper section: ${allExcludeNumbers.join(', ')}.`
       : '';
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
@@ -2380,10 +2598,10 @@ CRITICAL RULES:
   if (freshQuestions.length > 0) {
     const upsertCache = db.prepare(`
       INSERT INTO paper_mcq_cache (
-        id, qp_doc_id, ms_doc_id, question_number, topic, question_text,
+        id, qp_doc_id, ms_doc_id, paper_ref, question_number, topic, question_text,
         option_a, option_b, option_c, option_d, correct_option, explanation
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(qp_doc_id, question_number) DO UPDATE SET
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(qp_doc_id, paper_ref, question_number) DO UPDATE SET
         ms_doc_id = excluded.ms_doc_id,
         topic = excluded.topic,
         question_text = excluded.question_text,
@@ -2401,6 +2619,7 @@ CRITICAL RULES:
         crypto.randomUUID(),
         params.qpDocId,
         params.msDocId ?? null,
+        targetPaperRef,
         q.questionNumber,
         q.topic || 'Syllabus',
         q.questionText,
@@ -2414,9 +2633,34 @@ CRITICAL RULES:
     }
   }
 
+  const taggedFresh = freshQuestions.map((q) => ({
+    ...q,
+    paperRef: targetPaperRef || undefined,
+    topic: targetPaperRef && !q.topic?.includes(targetPaperRef) ? `${targetPaperRef} · ${q.topic || 'Syllabus'}` : q.topic,
+  }));
+
+  if (isCompiledPack) {
+    return { questions: taggedFresh.slice(0, count) };
+  }
+
+  const cachedAvailable: Paper1McqItem[] = cachedRows
+    .filter((r) => !excludeSet.has(r.question_number))
+    .map((r) => ({
+      questionNumber: r.question_number,
+      paperRef: r.paper_ref || undefined,
+      topic: r.topic,
+      questionText: r.question_text,
+      optionA: r.option_a,
+      optionB: r.option_b,
+      optionC: r.option_c,
+      optionD: r.option_d,
+      correctOption: r.correct_option,
+      explanation: r.explanation,
+    }));
+
   const combined = [...cachedAvailable];
   const seenNums = new Set(combined.map((q) => q.questionNumber));
-  for (const q of freshQuestions) {
+  for (const q of taggedFresh) {
     if (!excludeSet.has(q.questionNumber) && !seenNums.has(q.questionNumber)) {
       combined.push(q);
       seenNums.add(q.questionNumber);
@@ -2424,7 +2668,7 @@ CRITICAL RULES:
   }
 
   return {
-    questions: (combined.length > 0 ? combined : freshQuestions).slice(0, count),
+    questions: (combined.length > 0 ? combined : taggedFresh).slice(0, count),
   };
 }
 

@@ -39,7 +39,7 @@ interface SubjectWorkspaceViewProps {
   onDataChanged: () => void;
 }
 
-const YEARS = ['2026', '2025', '2024', '2023', '2022', '2021'];
+const YEARS = ['Compiled Pack', '2026', '2025', '2024', '2023', '2022', '2021'];
 const LIBRARY_CATEGORIES = ['Textbook', 'Personal Notes', 'Lecture PDF', 'Study Material', 'Other'];
 const EXTRA_CATEGORIES = ['Economics Article', 'Research Paper', 'Book', 'Academic Publication', 'Website', 'Other'];
 
@@ -158,10 +158,13 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
       formData.append('section', section);
       Object.entries(extraFields).forEach(([k, v]) => formData.append(k, v));
 
-      await apiFetch<StudyDocument[]>(`/api/subjects/${targetSubjectId}/documents/upload`, {
+      const created = await apiFetch<StudyDocument[]>(`/api/subjects/${targetSubjectId}/documents/upload`, {
         method: 'POST',
         body: formData,
       });
+      if (section === 'past_paper' && Array.isArray(created) && created[0]?.year === 'Compiled Pack') {
+        setSelectedYear('Compiled Pack');
+      }
       const syncErr = consumeLastCloudSyncError();
       await loadWorkspaceData();
       onDataChanged();
@@ -271,6 +274,18 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
         delete next[targetSubjectId];
         return next;
       });
+    }
+  };
+
+  const handleClearSyllabusTopics = async () => {
+    setError('');
+    try {
+      await apiFetch(`/api/subjects/${subject.id}/syllabus`, { method: 'DELETE' });
+      setSyllabusTopics([]);
+      setExpandedTopics({});
+      onDataChanged();
+    } catch (err) {
+      setError((err as Error).message);
     }
   };
 
@@ -385,7 +400,7 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/80/60 dark:bg-slate-900 rounded-lg">
           {[
             { id: 'library', label: 'A. Textbooks, Notes & Lectures', count: documents.filter((d) => d.section === 'library').length },
-            { id: 'syllabus', label: 'B. Syllabus', count: syllabusTopics.length },
+            { id: 'syllabus', label: 'B. Syllabus', count: syllabusDocs.length },
             { id: 'past_papers', label: 'C. Past Year Papers', count: pastPaperDocs.length },
             { id: 'extra', label: 'D. Extra Resources', count: documents.filter((d) => d.section === 'extra').length },
           ].map((t) => (
@@ -644,18 +659,30 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
               </div>
 
               <div className="lg:col-span-2 bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
                       Structured AS Level Syllabus Map
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Used by the AI to classify past-paper questions and guide essay revision
+                      Extracted strictly from your uploaded Cambridge {subject.code} syllabus PDF (no outside textbook topics added)
                     </p>
                   </div>
-                  <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {syllabusTopics.length} topics
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {syllabusTopics.length} topics
+                    </span>
+                    {syllabusTopics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleClearSyllabusTopics}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Clear Topics
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {syllabusTopics.length === 0 ? (
@@ -774,10 +801,12 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
               <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
                 <div>
                   <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                    Upload {selectedYear === 'Other' ? '2026' : selectedYear} Cambridge Papers
+                    Upload {selectedYear === 'Compiled Pack' ? 'Compiled Multi-Year Pack' : selectedYear === 'Other' ? '2026' : selectedYear} Cambridge Papers
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Upload Question Papers, Mark Schemes, and Examiner Reports as separate PDFs. Matching filenames or selected pairs link 1-to-1 automatically.
+                    {selectedYear === 'Compiled Pack'
+                      ? 'Upload combined multi-year PDFs (e.g. Paper 1 Pack, Paper 2 Pack, Mark Scheme Pack). Pair the MS Pack to its Question Paper Pack 1-to-1 and the AI automatically samples papers across every year and variant.'
+                      : 'Upload Question Papers, Mark Schemes, and Examiner Reports as separate PDFs—or switch to Compiled Pack for combined multi-year PDFs.'}
                   </p>
                 </div>
 

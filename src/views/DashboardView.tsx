@@ -6,7 +6,6 @@ import {
   CalendarRange,
   Clock,
   FileCheck2,
-  GraduationCap,
   Layers,
   PenTool,
   PlaySquare,
@@ -26,7 +25,6 @@ export type WorkspaceRoute =
   | { view: 'lectures' }
   | { view: 'notes'; mode?: 'compiler' | 'archive'; subjectId?: string }
   | { view: 'english' }
-  | { view: 'exam_tips' }
   | { view: 'iq_games' }
   | { view: 'focus' };
 
@@ -116,14 +114,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       icon: BookOpen,
       actionLabel: 'Open Vocabulary & Writing',
       onClick: () => onNavigate({ view: 'english' }),
-    },
-    {
-      title: 'Examination Tips & Strategies',
-      desc: 'Cambridge AS Level command words, AO1/AO2/AO3 balance, paper timings, and interactive mark pacing.',
-      meta: '9708 · 9488 · 9694 paper guidance',
-      icon: GraduationCap,
-      actionLabel: 'View Strategies',
-      onClick: () => onNavigate({ view: 'exam_tips' }),
     },
     {
       title: 'Lecture Library',
