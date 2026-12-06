@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, FileText, Loader2, Sparkles, X } from 'lucide-react';
-import { CompiledNoteSpec, StudyDocument } from '../types';
+import { CompiledNoteSpec, CompiledTopicalPack, StudyDocument } from '../types';
 import { apiFetch, formatBytes, safeHref } from '../utils/api';
 import { IllustratedNoteCanvas } from './IllustratedNoteCanvas';
 import { MarkdownView } from './MarkdownView';
+import { TopicalPackCanvas } from './TopicalPackCanvas';
 
 interface DocumentViewerModalProps {
   document: StudyDocument | null;
@@ -24,14 +25,20 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [summarizing, setSummarizing] = useState(false);
   const [error, setError] = useState('');
 
-  const illustratedSpec = useMemo<CompiledNoteSpec | null>(() => {
+  const parsedVisualSpec = useMemo<CompiledNoteSpec | CompiledTopicalPack | null>(() => {
     if (!document?.illustrated_note_json) return null;
     try {
-      return JSON.parse(document.illustrated_note_json) as CompiledNoteSpec;
+      return JSON.parse(document.illustrated_note_json) as CompiledNoteSpec | CompiledTopicalPack;
     } catch {
       return null;
     }
   }, [document?.illustrated_note_json]);
+
+  const isTopicalPack = Boolean(
+    parsedVisualSpec &&
+      ((parsedVisualSpec as CompiledTopicalPack).kind === 'topical_pack' ||
+        Array.isArray((parsedVisualSpec as CompiledTopicalPack).questions))
+  );
 
   useEffect(() => {
     if (!document) return;
@@ -128,7 +135,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
         <div className="flex items-center justify-between px-6 py-2.5 bg-slate-100/75 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-slate-800">
           <div className="flex items-center gap-1 p-1 bg-slate-200/80/70 dark:bg-slate-800 rounded-lg">
-            {illustratedSpec && (
+            {parsedVisualSpec && (
               <button
                 onClick={() => setTab('illustrated')}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
@@ -137,7 +144,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
-                Illustrated Spread
+                {isTopicalPack ? 'Topical Sticky-Note View' : 'Illustrated Spread'}
               </button>
             )}
             {document.file_path && (
@@ -196,9 +203,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         )}
 
         <div className="flex-1 overflow-y-auto bg-slate-100/60 dark:bg-[#0D131A]">
-          {tab === 'illustrated' && illustratedSpec && (
+          {tab === 'illustrated' && parsedVisualSpec && (
             <div className="p-5 sm:p-7 max-w-6xl mx-auto">
-              <IllustratedNoteCanvas spec={illustratedSpec} />
+              {isTopicalPack ? (
+                <TopicalPackCanvas pack={parsedVisualSpec as CompiledTopicalPack} />
+              ) : (
+                <IllustratedNoteCanvas spec={parsedVisualSpec as CompiledNoteSpec} />
+              )}
             </div>
           )}
 

@@ -7,6 +7,10 @@ export function onApiMutation(listener: () => void): () => void {
   };
 }
 
+export function notifyApiMutation(): void {
+  mutationListeners.forEach((cb) => cb());
+}
+
 let lastCloudSyncError: string | null = null;
 
 export function consumeLastCloudSyncError(): string | null {

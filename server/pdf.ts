@@ -107,7 +107,7 @@ export async function extractPdfPageRangeBatched(
   filePath: string,
   startPage: number,
   batchSize = 40,
-  onBatch: (pages: ExtractedPdfPage[]) => boolean | Promise<boolean>,
+  onBatch: (pages: ExtractedPdfPage[], totalPageCount: number) => boolean | Promise<boolean>,
   maxPage = Number.POSITIVE_INFINITY
 ): Promise<void> {
   const safePath = resolveSafeUploadPath(filePath);
@@ -117,7 +117,7 @@ export async function extractPdfPageRangeBatched(
     const { pageCount, pages } = await runPdfWorker(safePath, cursor, endPage);
     const stopAt = Math.min(pageCount, maxPage);
     if (pages.length > 0) {
-      const shouldContinue = await onBatch(pages);
+      const shouldContinue = await onBatch(pages, pageCount);
       if (!shouldContinue) break;
     }
     if (endPage >= stopAt || pages.length === 0) break;
@@ -156,7 +156,8 @@ export function resolveSafeUploadPath(storedPath: string): string {
 export interface ParsedCambridgePaperInfo {
   year?: string;
   session?: string;
-  category?: 'question_paper' | 'mark_scheme' | 'examiner_report';
+  category?: 'question_paper' | 'mark_scheme' | 'examiner_report' | 'specimen';
+  specimenRole?: 'Specimen Question Paper' | 'Specimen Mark Scheme';
   paperNumber?: string;
   variant?: string;
   signature?: string;
@@ -175,9 +176,10 @@ export function parseCambridgeFilename(filename: string): ParsedCambridgePaperIn
   const codeMatch = lower.match(/\b(9\d{3})[_\-\s]/);
   const subjCode = codeMatch ? codeMatch[1] : '';
 
+  const isSpecimen = /\bspecimen\b|(?:^|[_\-\s])sp\d{0,2}(?:[_\-\s.]|$)/.test(lower);
   const isCompiledRange =
     /\b20\d{2}[\s_-]+(?:20)?\d{2}\b/.test(lower) ||
-    /\b(compiled|pack|all[\s_-]*variants|all[\s_-]*years|yearly|merged|combo)\b/.test(lower);
+    /\b(compiled|pack|all[\s_-]*variants|all[\s_-]*years|yearly|merged|combo|topical)\b/.test(lower);
 
   const sessionMatch = isCompiledRange ? null : lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
   let sessionToken = '';
@@ -190,23 +192,30 @@ export function parseCambridgeFilename(filename: string): ParsedCambridgePaperIn
     else if (sCode === 's') info.session = 'May/June';
     else if (sCode === 'w') info.session = 'Oct/Nov';
   } else if (isCompiledRange) {
-    info.year = 'Compiled Pack';
+    info.year = '2020-2026';
   } else {
     const yearMatch = lower.match(/20(2[0-9])/);
     if (yearMatch) info.year = `20${yearMatch[1]}`;
   }
 
-  if (/(?:^|[_\-\s])qp(?:[_\-\s\.]|$)|question/.test(lower)) {
+  const isMs = /(?:^|[_\-\s])ms(?:[_\-\s\.]|$)|mark(?:ing)?\s*scheme/.test(lower);
+  const isEr = /(?:^|[_\-\s])er(?:[_\-\s\.]|$)|examiner/.test(lower);
+  const isQp = /(?:^|[_\-\s])qp(?:[_\-\s\.]|$)|question/.test(lower);
+
+  if (isSpecimen) {
+    info.category = 'specimen';
+    info.specimenRole = isMs ? 'Specimen Mark Scheme' : 'Specimen Question Paper';
+  } else if (isQp) {
     info.category = 'question_paper';
-  } else if (/(?:^|[_\-\s])ms(?:[_\-\s\.]|$)|mark(?:ing)?\s*scheme/.test(lower)) {
+  } else if (isMs) {
     info.category = 'mark_scheme';
-  } else if (/(?:^|[_\-\s])er(?:[_\-\s\.]|$)|examiner/.test(lower)) {
+  } else if (isEr) {
     info.category = 'examiner_report';
   }
 
-  const pvMatch = lower.match(/(?:qp|ms|er|gt)[_\-\s](\d)(\d)?/);
+  const pvMatch = lower.match(/(?:qp|ms|er|gt|sp)[_\-\s](\d)(\d)?/);
   if (pvMatch) {
-    info.paperNumber = `Paper ${pvMatch[1]}`;
+    info.paperNumber = `Paper ${pvMatch[1] === '0' && pvMatch[2] ? pvMatch[2] : pvMatch[1]}`;
     info.variant = pvMatch[2] ? `${pvMatch[1]}${pvMatch[2]}` : pvMatch[1];
   } else {
     const plainPaper = lower.match(/\b(?:paper|p)[\s_-]*([1-4])\b/);

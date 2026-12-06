@@ -365,7 +365,7 @@ function initDatabase(database: DatabaseSync) {
     UPDATE documents
     SET category = 'question_paper'
     WHERE section = 'past_paper'
-      AND category NOT IN ('question_paper', 'mark_scheme', 'examiner_report');
+      AND category NOT IN ('question_paper', 'mark_scheme', 'examiner_report', 'specimen');
 
     UPDATE documents
     SET linked_paper_key = NULL

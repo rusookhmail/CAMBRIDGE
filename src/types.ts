@@ -506,6 +506,43 @@ export interface CompiledNoteSpec {
   };
 }
 
+export type TopicalTemplateId =
+  | 'prism_studio'
+  | 'citrus_botanical'
+  | 'royal_editorial'
+  | 'coral_pop'
+  | 'emerald_atelier'
+  | 'sunset_canvas';
+
+export interface TopicalQuestionItem {
+  id: string;
+  year: string;
+  session: string;
+  paperVariant: string;
+  questionNumber: string;
+  topicTag: string;
+  marks: string;
+  questionText: string;
+  stickyNoteMarkScheme: {
+    yearLabel: string;
+    correctAnswer?: string;
+    markingPoints: string[];
+    examinerTip?: string;
+  };
+}
+
+export interface CompiledTopicalPack {
+  kind: 'topical_pack';
+  templateId: TopicalTemplateId;
+  title: string;
+  topicFocus: string;
+  subjectName: string;
+  subjectCode: string;
+  yearCoverage: string;
+  overviewSummary: string;
+  questions: TopicalQuestionItem[];
+}
+
 export interface PaperMcqQuestion {
   questionNumber: number;
   paperRef?: string;

@@ -23,7 +23,9 @@ import {
   analyzeSyllabusDocument,
   chatWithStudyPlanner,
   compileIllustratedNote,
+  compileTopicalQuestionPack,
   editCompiledIllustratedNote,
+  editTopicalQuestionPack,
   evaluateVocabPracticeSentence,
   extractPaper1Mcqs,
   extractVocabularyFromBook,
@@ -194,13 +196,20 @@ function findExactPairedSupportDoc(
   },
   category: 'mark_scheme' | 'examiner_report'
 ): { id: string } | undefined {
-  const candidates = db
-    .prepare(
-      `SELECT id, title, filename, year, linked_paper_key
-       FROM documents
-       WHERE subject_id = ? AND section = 'past_paper' AND category = ?`
-    )
-    .all(qp.subject_id, category) as {
+  const candidates = (
+    category === 'mark_scheme'
+      ? db.prepare(
+          `SELECT id, title, filename, year, linked_paper_key
+           FROM documents
+           WHERE subject_id = ? AND section = 'past_paper'
+             AND (category = 'mark_scheme' OR (category = 'specimen' AND LOWER(COALESCE(session, '')) LIKE '%mark%'))`
+        ).all(qp.subject_id)
+      : db.prepare(
+          `SELECT id, title, filename, year, linked_paper_key
+           FROM documents
+           WHERE subject_id = ? AND section = 'past_paper' AND category = ?`
+        ).all(qp.subject_id, category)
+  ) as {
     id: string;
     title: string;
     filename: string | null;
@@ -449,10 +458,11 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
     }
 
     const section = String(req.body.section || 'library');
-    const providedCategory = req.body.category ? String(req.body.category) : '';
-    const providedYear = req.body.year ? String(req.body.year) : '';
-    const providedPaper = req.body.paper_number ? String(req.body.paper_number) : '';
+    const providedCategory = req.body.category ? String(req.body.category).trim() : '';
+    const providedYear = req.body.year ? String(req.body.year).trim() : '';
+    const providedPaper = req.body.paper_number ? String(req.body.paper_number).trim() : '';
     const providedPairedQpId = req.body.pairedQpId ? String(req.body.pairedQpId).trim() : '';
+    const providedSpecimenRole = req.body.specimenRole ? String(req.body.specimenRole).trim() : '';
 
     const insertDoc = db.prepare(`
       INSERT INTO documents (
@@ -475,14 +485,27 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
         section === 'past_paper'
           ? providedCategory || parsed.category || 'question_paper'
           : providedCategory || (section === 'syllabus' ? 'Syllabus' : 'Study Material');
-      const finalYear = section === 'past_paper' ? providedYear || parsed.year || '2026' : providedYear || null;
-      const finalSession = null;
+
+      const finalYear =
+        section === 'past_paper'
+          ? providedYear || parsed.year || (finalCategory === 'specimen' ? 'Specimen' : null)
+          : providedYear || null;
+
+      const finalSession =
+        finalCategory === 'specimen'
+          ? providedSpecimenRole || parsed.specimenRole || 'Specimen Question Paper'
+          : null;
+
       const finalPaper = providedPaper || parsed.paperNumber || null;
       const finalVariant = null;
+      const isSupportDoc =
+        finalCategory === 'mark_scheme' ||
+        finalCategory === 'examiner_report' ||
+        (finalCategory === 'specimen' && /mark/i.test(finalSession || ''));
       const linkedKey =
         section === 'past_paper'
           ? buildLinkedPaperKey({
-              pairedQpId: finalCategory !== 'question_paper' ? providedPairedQpId : null,
+              pairedQpId: isSupportDoc ? providedPairedQpId : null,
               filename: file.originalname,
               title: file.originalname,
             })
@@ -490,21 +513,9 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
 
       let pageCount = 0;
       let pages: { pageNumber: number; text: string }[] = [];
-      let hasRemaining = false;
       const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
 
-      if (isPdf) {
-        try {
-          const extracted = await extractPdfInitialPages(file.path, 25);
-          pageCount = extracted.pageCount;
-          pages = extracted.pages;
-          hasRemaining = extracted.hasRemaining;
-        } catch {
-          pageCount = 0;
-          pages = [];
-          hasRemaining = false;
-        }
-      } else if (file.mimetype.startsWith('text/')) {
+      if (!isPdf && file.mimetype.startsWith('text/')) {
         const textContent = await fs.readFile(resolveSafeUploadPath(file.path), 'utf-8');
         pageCount = 1;
         pages = [{ pageNumber: 1, text: textContent }];
@@ -544,22 +555,35 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
         throw txErr;
       }
 
-      if (isPdf && hasRemaining) {
-        const filePath = file.path;
-        pendingBgTasks.push(async () => {
-          try {
+      const filePath = file.path;
+      pendingBgTasks.push(async () => {
+        try {
+          if (isCloudSyncEnabled()) {
+            await syncUploadFileToCloud(filePath).catch(() => undefined);
+          }
+          if (isPdf) {
             await extractPdfPageRangeBatched(
               filePath,
-              26,
-              40,
-              (batch) => {
-                const stillExists = db.prepare('SELECT id FROM documents WHERE id = ?').get(docId);
-                if (!stillExists) return false;
+              1,
+              35,
+              (batch, totalPageCount) => {
+                const existingDoc = db.prepare('SELECT id, page_count FROM documents WHERE id = ?').get(docId) as
+                  | { id: string; page_count: number }
+                  | undefined;
+                if (!existingDoc) return false;
                 db.exec('BEGIN');
                 try {
+                  if (totalPageCount > 0 && existingDoc.page_count !== totalPageCount) {
+                    db.prepare('UPDATE documents SET page_count = ? WHERE id = ?').run(totalPageCount, docId);
+                  }
                   for (const p of batch) {
                     if (p.text) {
-                      insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+                      const dup = db
+                        .prepare('SELECT 1 FROM document_pages WHERE document_id = ? AND page_number = ? LIMIT 1')
+                        .get(docId, p.pageNumber);
+                      if (!dup) {
+                        insertPage.run(crypto.randomUUID(), docId, p.pageNumber, p.text);
+                      }
                     }
                   }
                   db.exec('COMMIT');
@@ -571,17 +595,14 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
               },
               maxBgPage
             );
-            scheduleCloudSync(1000);
-          } catch {
-            // ignore background indexing errors on deleted/malformed PDFs
           }
-        });
-      }
+          scheduleCloudSync(800);
+        } catch {
+          // ignore background indexing errors on deleted/malformed PDFs
+        }
+      });
 
-      if (isCloudSyncEnabled()) {
-        await syncUploadFileToCloud(file.path);
-      }
-      if (section === 'past_paper' && finalCategory === 'mark_scheme') {
+      if (section === 'past_paper' && (finalCategory === 'mark_scheme' || finalSession === 'Specimen Mark Scheme')) {
         if (providedPairedQpId) {
           db.prepare('DELETE FROM paper_mcq_cache WHERE qp_doc_id = ?').run(providedPairedQpId);
         } else {
@@ -593,15 +614,9 @@ app.post('/api/subjects/:id/documents/upload', upload.array('files', 20), async 
       createdDocs.push(db.prepare('SELECT * FROM documents WHERE id = ?').get(docId));
     }
 
-    if (isCloudSyncEnabled()) {
-      res.locals.cloudSynced = true;
-      await runCloudSyncNow();
-      const syncErr = getCloudSyncDiagnostics().lastError;
-      if (syncErr) {
-        res.setHeader('X-Cloud-Sync-Error', syncErr);
-      }
-    }
-
+    // Respond immediately so UI stays responsive and concurrent uploads never block or trigger 502 timeouts
+    res.locals.cloudSynced = true;
+    scheduleCloudSync(1200);
     res.status(201).json(createdDocs);
 
     for (const task of pendingBgTasks) {
@@ -893,15 +908,16 @@ app.post('/api/essays/random-question', async (req, res) => {
       return;
     }
 
-    const qps = db
+    const rawQps = db
       .prepare(
         `SELECT * FROM documents
-         WHERE subject_id = ? AND section = 'past_paper' AND category = 'question_paper'
+         WHERE subject_id = ? AND section = 'past_paper' AND category IN ('question_paper', 'specimen')
          ORDER BY created_at DESC`
       )
       .all(subjectId) as {
       id: string;
       subject_id: string;
+      category: string;
       title: string;
       filename: string | null;
       year: string | null;
@@ -910,6 +926,10 @@ app.post('/api/essays/random-question', async (req, res) => {
       variant: string | null;
       linked_paper_key: string | null;
     }[];
+
+    const qps = rawQps.filter(
+      (q) => !(q.category === 'specimen' && /mark/i.test(`${q.session || ''} ${q.title || ''}`))
+    );
 
     if (qps.length === 0) {
       res.status(400).json({
@@ -1428,6 +1448,26 @@ app.delete('/api/notes/:id', (req, res) => {
 
 function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
   const s = spec as {
+    kind?: string;
+    templateId?: string;
+    topicFocus?: string;
+    yearCoverage?: string;
+    overviewSummary?: string;
+    questions?: {
+      year: string;
+      session: string;
+      paperVariant: string;
+      questionNumber: string;
+      topicTag: string;
+      marks: string;
+      questionText: string;
+      stickyNoteMarkScheme?: {
+        yearLabel?: string;
+        correctAnswer?: string;
+        markingPoints?: string[];
+        examinerTip?: string;
+      };
+    }[];
     chapterBadge?: string;
     title?: string;
     subjectName?: string;
@@ -1445,6 +1485,32 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     scholarsLens?: { title?: string; quoteOrPrinciple?: string; whyItMatters?: string };
     examinerNotesSection?: { title?: string; markSchemeTable?: { questionFocus: string; indicativeContent: string; marks: string }[]; strongCandidatesDoWell?: string[]; commonCandidatePitfalls?: string[] };
   };
+
+  if (s.kind === 'topical_pack' || Array.isArray(s.questions)) {
+    const lines: string[] = [
+      `# ${s.title || 'Topical Questions & Mark Schemes'}`,
+      `*${s.subjectName || ''} (${s.subjectCode || ''}) · ${s.yearCoverage || '2026 → 2020'}*`,
+      '',
+      s.overviewSummary || '',
+      '',
+    ];
+    for (const q of s.questions || []) {
+      lines.push(`## [${q.year}] ${q.questionNumber} — ${q.paperVariant} (${q.marks})`);
+      lines.push(`*${q.session} · ${q.topicTag}*`);
+      lines.push('');
+      lines.push(q.questionText || '');
+      lines.push('');
+      const ms = q.stickyNoteMarkScheme;
+      if (ms) {
+        lines.push(`### Sticky Note Mark Scheme (${ms.yearLabel || `${q.year} Mark Scheme`})`);
+        if (ms.correctAnswer) lines.push(`- **Answer:** ${ms.correctAnswer}`);
+        for (const pt of ms.markingPoints || []) lines.push(`- ${pt}`);
+        if (ms.examinerTip) lines.push(`- *Examiner Tip:* ${ms.examinerTip}`);
+        lines.push('');
+      }
+    }
+    return lines.join('\n');
+  }
 
   const lines: string[] = [
     `# ${s.chapterBadge ? `${s.chapterBadge}: ` : ''}${s.title || 'Compiled Notes'}`,
@@ -1582,6 +1648,71 @@ app.post('/api/notes/compile/edit', async (req, res) => {
   }
 });
 
+app.post('/api/notes/compile-topical', async (req, res) => {
+  try {
+    const { subjectId, topicPrompt, templateId, documentIds } = req.body as {
+      subjectId?: string;
+      topicPrompt?: string;
+      templateId?: string;
+      documentIds?: string[];
+    };
+    if (!subjectId || !topicPrompt?.trim()) {
+      res.status(400).json({ error: 'Please select a subject and enter the topic for the topical pack.' });
+      return;
+    }
+    const subj = db.prepare('SELECT id, name, code FROM subjects WHERE id = ?').get(subjectId) as
+      | { id: string; name: string; code: string }
+      | undefined;
+    if (!subj) {
+      res.status(404).json({ error: 'Subject not found.' });
+      return;
+    }
+    const allowedTopicalTemplates = new Set([
+      'prism_studio',
+      'citrus_botanical',
+      'royal_editorial',
+      'coral_pop',
+      'emerald_atelier',
+      'sunset_canvas',
+    ]);
+    const cleanTemplate = templateId && allowedTopicalTemplates.has(templateId) ? templateId : 'prism_studio';
+
+    const topicalPack = await compileTopicalQuestionPack({
+      subjectId: subj.id,
+      subjectName: subj.name,
+      subjectCode: subj.code,
+      topicPrompt: topicPrompt.trim(),
+      templateId: cleanTemplate,
+      documentIds: Array.isArray(documentIds) ? documentIds : [],
+    });
+
+    res.json({ topicalPack });
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
+app.post('/api/notes/compile-topical/edit', async (req, res) => {
+  try {
+    const { currentPack, instruction } = req.body as {
+      currentPack?: Record<string, unknown>;
+      instruction?: string;
+    };
+    if (!currentPack || !instruction?.trim()) {
+      res.status(400).json({ error: 'Please enter what you would like to update in the topical pack or template.' });
+      return;
+    }
+
+    const result = await editTopicalQuestionPack({
+      currentPack,
+      instruction: instruction.trim(),
+    });
+    res.json(result);
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
 app.post('/api/notes/compile/save', async (req, res) => {
   try {
     const { subjectId, folderCategory, noteSpec, existingNoteId } = req.body as {
@@ -1602,10 +1733,18 @@ app.post('/api/notes/compile/save', async (req, res) => {
       return;
     }
 
+    const isTopical = noteSpec.kind === 'topical_pack' || Array.isArray(noteSpec.questions);
     const specJson = JSON.stringify(noteSpec);
     const mdContent = compiledNoteToMarkdown(noteSpec);
-    const title = `${noteSpec.chapterBadge ? `${noteSpec.chapterBadge}: ` : ''}${String(noteSpec.title || 'Compiled Notes')}`;
-    const topicLabel = String(noteSpec.chapterBadge || noteSpec.title || 'Compiled Notes');
+    const title = isTopical
+      ? String(noteSpec.title || 'Topical Questions & Mark Schemes')
+      : `${noteSpec.chapterBadge ? `${noteSpec.chapterBadge}: ` : ''}${String(noteSpec.title || 'Compiled Notes')}`;
+    const topicLabel = isTopical
+      ? String(noteSpec.topicFocus || noteSpec.title || 'Topical Q&A (2026–2020)')
+      : String(noteSpec.chapterBadge || noteSpec.title || 'Compiled Notes');
+    const sourceRef = isTopical
+      ? `Topical Pack · ${noteSpec.templateId || 'prism_studio'}`
+      : `Illustrated Template · ${noteSpec.templateId || 'textbook_spread'}`;
     const cleanCategory = (folderCategory || 'Personal Notes').trim();
 
     // 1. Save / Update in Stored AI Notes
@@ -1614,8 +1753,8 @@ app.post('/api/notes/compile/save', async (req, res) => {
       const exists = db.prepare('SELECT id FROM notes WHERE id = ?').get(savedNoteId);
       if (exists) {
         db.prepare(
-          "UPDATE notes SET subject_id = ?, topic = ?, category = ?, title = ?, content = ?, illustrated_note_json = ?, updated_at = datetime('now') WHERE id = ?"
-        ).run(subj.id, topicLabel, 'AI Summary', title, mdContent, specJson, savedNoteId);
+          "UPDATE notes SET subject_id = ?, topic = ?, category = ?, title = ?, content = ?, source_ref = ?, illustrated_note_json = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(subj.id, topicLabel, 'AI Summary', title, mdContent, sourceRef, specJson, savedNoteId);
       } else {
         savedNoteId = null;
       }
@@ -1625,7 +1764,7 @@ app.post('/api/notes/compile/save', async (req, res) => {
       db.prepare(
         `INSERT INTO notes (id, subject_id, topic, category, title, content, source_ref, illustrated_note_json)
          VALUES (?, ?, ?, 'AI Summary', ?, ?, ?, ?)`
-      ).run(savedNoteId, subj.id, topicLabel, title, mdContent, `Illustrated Template · ${noteSpec.templateId || 'textbook_spread'}`, specJson);
+      ).run(savedNoteId, subj.id, topicLabel, title, mdContent, sourceRef, specJson);
     }
 
     // 2. Save directly into the Subject's Library Folder (documents + markdown file + document_pages)

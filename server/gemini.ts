@@ -315,11 +315,16 @@ async function ensureDocPagesExtracted(documentId: string, maxPages = 160): Prom
       doc.file_path,
       maxSaved + 1,
       40,
-      (batch) => {
-        const exists = db.prepare('SELECT id FROM documents WHERE id = ?').get(documentId);
+      (batch, totalPageCount) => {
+        const exists = db.prepare('SELECT id, page_count FROM documents WHERE id = ?').get(documentId) as
+          | { id: string; page_count: number }
+          | undefined;
         if (!exists) return false;
         db.exec('BEGIN');
         try {
+          if (totalPageCount > 0 && exists.page_count !== totalPageCount) {
+            db.prepare('UPDATE documents SET page_count = ? WHERE id = ?').run(totalPageCount, documentId);
+          }
           for (const p of batch) {
             if (p.text) {
               const dup = db
@@ -2671,6 +2676,344 @@ CRITICAL RULES:
     questions: (combined.length > 0 ? combined : taggedFresh).slice(0, count),
   };
 }
+
+const TOPICAL_TEMPLATES = [
+  'prism_studio',
+  'citrus_botanical',
+  'royal_editorial',
+  'coral_pop',
+  'emerald_atelier',
+  'sunset_canvas',
+] as const;
+
+const TOPICAL_YEAR_ORDER: Record<string, number> = {
+  '2026': 1,
+  '2025': 2,
+  '2024': 3,
+  '2023': 4,
+  '2022': 5,
+  '2021': 6,
+  '2020': 7,
+  Specimen: 8,
+};
+
+function normalizeTopicalYear(raw: string | undefined): string {
+  const s = (raw || '').trim();
+  if (/specimen/i.test(s)) return 'Specimen';
+  const match = s.match(/\b(202[0-6])\b/);
+  if (match) return match[1];
+  const shortMatch = s.match(/\b(2[0-6])\b/);
+  if (shortMatch) return `20${shortMatch[1]}`;
+  return s || '2026';
+}
+
+function getMultiYearTopicalDocText(documentId: string, topicPrompt: string, maxChars = 36000): string {
+  const pages = db
+    .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+    .all(documentId) as { page_number: number; content: string }[];
+  if (pages.length === 0) return '';
+
+  const fullLength = pages.reduce((acc, p) => acc + p.content.length + 16, 0);
+  if (fullLength <= maxChars) {
+    return pages.map((p) => `[Page ${p.page_number}]\n${p.content}`).join('\n\n');
+  }
+
+  const keywords = topicPrompt
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !['with', 'from', 'that', 'this', 'level', 'paper', 'notes'].includes(w));
+
+  const scored = pages.map((p, idx) => {
+    const lower = p.content.toLowerCase();
+    let score = 0;
+    for (const kw of keywords) {
+      if (lower.includes(kw)) score += 6;
+    }
+    if (/\b2026\b|\/26\b/.test(lower)) score += 5;
+    else if (/\b2025\b|\/25\b/.test(lower)) score += 4;
+    else if (/\b202[0-4]\b|\/2[0-4]\b/.test(lower)) score += 3;
+    if (/specimen/i.test(lower)) score += 3;
+    // Slight spread bonus across document so all parts stay represented
+    if (idx % Math.max(1, Math.floor(pages.length / 24)) === 0) score += 2;
+    return { ...p, score };
+  });
+
+  const selected = new Set<number>();
+  // Pick top scored pages up to budget while preserving chronological page order
+  const byScore = [...scored].sort((a, b) => b.score - a.score || a.page_number - b.page_number);
+  let usedChars = 0;
+  for (const item of byScore) {
+    const chunkLen = item.content.length + 20;
+    if (usedChars + chunkLen > maxChars) continue;
+    selected.add(item.page_number);
+    usedChars += chunkLen;
+  }
+
+  return pages
+    .filter((p) => selected.has(p.page_number))
+    .map((p) => `[Page ${p.page_number}]\n${p.content}`)
+    .join('\n\n');
+}
+
+const COMPILED_TOPICAL_PACK_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    templateId: {
+      type: Type.STRING,
+      enum: ['prism_studio', 'citrus_botanical', 'royal_editorial', 'coral_pop', 'emerald_atelier', 'sunset_canvas'],
+    },
+    title: { type: Type.STRING },
+    topicFocus: { type: Type.STRING },
+    subjectName: { type: Type.STRING },
+    subjectCode: { type: Type.STRING },
+    yearCoverage: { type: Type.STRING },
+    overviewSummary: { type: Type.STRING },
+    questions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          year: { type: Type.STRING },
+          session: { type: Type.STRING },
+          paperVariant: { type: Type.STRING },
+          questionNumber: { type: Type.STRING },
+          topicTag: { type: Type.STRING },
+          marks: { type: Type.STRING },
+          questionText: { type: Type.STRING },
+          stickyNoteMarkScheme: {
+            type: Type.OBJECT,
+            properties: {
+              yearLabel: { type: Type.STRING },
+              correctAnswer: { type: Type.STRING },
+              markingPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+              examinerTip: { type: Type.STRING },
+            },
+            required: ['yearLabel', 'markingPoints'],
+          },
+        },
+        required: [
+          'id',
+          'year',
+          'session',
+          'paperVariant',
+          'questionNumber',
+          'topicTag',
+          'marks',
+          'questionText',
+          'stickyNoteMarkScheme',
+        ],
+      },
+    },
+  },
+  required: ['templateId', 'title', 'topicFocus', 'subjectName', 'subjectCode', 'yearCoverage', 'overviewSummary', 'questions'],
+};
+
+function sanitizeAndSortTopicalPack(raw: Record<string, unknown>, fallbackTemplate: string) {
+  const validTpl = (TOPICAL_TEMPLATES as readonly string[]).includes(String(raw.templateId))
+    ? String(raw.templateId)
+    : fallbackTemplate;
+
+  const rawQuestions = Array.isArray(raw.questions) ? (raw.questions as Record<string, unknown>[]) : [];
+  const normalizedQuestions = rawQuestions
+    .map((q, idx) => {
+      const year = normalizeTopicalYear(String(q.year || ''));
+      const ms = (q.stickyNoteMarkScheme || {}) as Record<string, unknown>;
+      const rawLabel = String(ms.yearLabel || '').trim();
+      const yearLabel = rawLabel && rawLabel.includes(year) ? rawLabel : `${year} Mark Scheme`;
+      return {
+        id: String(q.id || `tq-${idx + 1}`),
+        year,
+        session: String(q.session || (year === 'Specimen' ? 'Specimen' : 'Cambridge Session')),
+        paperVariant: String(q.paperVariant || 'Paper 1 / 2'),
+        questionNumber: String(q.questionNumber || `Q${idx + 1}`),
+        topicTag: String(q.topicTag || String(raw.topicFocus || 'Core Topic')),
+        marks: String(q.marks || '1 mark'),
+        questionText: String(q.questionText || ''),
+        stickyNoteMarkScheme: {
+          yearLabel,
+          correctAnswer: ms.correctAnswer ? String(ms.correctAnswer) : undefined,
+          markingPoints: Array.isArray(ms.markingPoints) ? ms.markingPoints.map(String).filter(Boolean) : [],
+          examinerTip: ms.examinerTip ? String(ms.examinerTip) : undefined,
+        },
+      };
+    })
+    .filter((q) => q.questionText.trim().length > 0);
+
+  normalizedQuestions.sort((a, b) => {
+    const rankA = TOPICAL_YEAR_ORDER[a.year] ?? 99;
+    const rankB = TOPICAL_YEAR_ORDER[b.year] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.questionNumber.localeCompare(b.questionNumber, undefined, { numeric: true });
+  });
+
+  return {
+    kind: 'topical_pack' as const,
+    templateId: validTpl,
+    title: String(raw.title || 'Topical Questions & Mark Schemes (2026–2020)'),
+    topicFocus: String(raw.topicFocus || ''),
+    subjectName: String(raw.subjectName || ''),
+    subjectCode: String(raw.subjectCode || ''),
+    yearCoverage: String(raw.yearCoverage || '2026 → 2020 Priority Sequence'),
+    overviewSummary: String(raw.overviewSummary || ''),
+    questions: normalizedQuestions,
+  };
+}
+
+export async function compileTopicalQuestionPack(params: {
+  subjectId: string;
+  subjectName: string;
+  subjectCode: string;
+  topicPrompt: string;
+  templateId: string;
+  documentIds: string[];
+}) {
+  const ai = getClient();
+
+  let targetDocIds = params.documentIds.filter(Boolean).slice(0, 6);
+  if (targetDocIds.length === 0) {
+    const autoDocs = db
+      .prepare(
+        `SELECT id FROM documents
+         WHERE subject_id = ? AND section = 'past_paper'
+           AND category IN ('question_paper', 'mark_scheme', 'specimen')
+         ORDER BY created_at DESC LIMIT 6`
+      )
+      .all(params.subjectId) as { id: string }[];
+    targetDocIds = autoDocs.map((d) => d.id);
+  }
+
+  const docContexts: string[] = [];
+  const pdfParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+
+  for (const docId of targetDocIds) {
+    const doc = db
+      .prepare('SELECT id, title, section, category, year, session, paper_number FROM documents WHERE id = ?')
+      .get(docId) as
+      | {
+          id: string;
+          title: string;
+          section: string;
+          category: string;
+          year: string | null;
+          session: string | null;
+          paper_number: string | null;
+        }
+      | undefined;
+    if (!doc) continue;
+
+    await ensureDocPagesExtracted(doc.id, 300);
+    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 32000);
+    if (text.length >= 150) {
+      docContexts.push(
+        `[Uploaded ${doc.category.toUpperCase()} · "${doc.title}"${doc.paper_number ? ` · ${doc.paper_number}` : ''}${doc.year ? ` · ${doc.year}` : ''}${doc.session ? ` · ${doc.session}` : ''}]\n${text}`
+      );
+    } else {
+      const built = await buildDocumentPart(doc.id, 24000, { compactPaper: true });
+      docContexts.push(built.textPart);
+      if (built.pdfInlinePart) pdfParts.push(built.pdfInlinePart);
+    }
+  }
+
+  const syllabusTopics = db
+    .prepare('SELECT topic_code, title FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
+    .all(params.subjectId) as { topic_code: string; title: string }[];
+
+  const prompt = `You are building a Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Topical Question Paper + Sticky-Note Mark Scheme study sheet.
+
+Topic Requested:
+"${params.topicPrompt}"
+
+Template ID (return verbatim): "${params.templateId}"
+
+${syllabusTopics.length > 0 ? `Official Syllabus Context:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}`).join('\n')}\n` : ''}
+${docContexts.length > 0 ? `Student's Uploaded Past Year Question Papers, Mark Schemes, and Specimen Files:\n${docContexts.join('\n\n')}\n` : ''}
+
+CRITICAL REQUIREMENTS:
+1. STRICT YEAR PRIORITY SEQUENCE (MOST IMPORTANT):
+   Organize extracted topical questions strictly in reverse chronological order across the 7-year window:
+   2026 FIRST → 2025 → 2024 → 2023 → 2022 → 2021 → 2020 AT LAST (plus Specimen after 2020 if present in the uploaded files).
+   Scan ALL years present in the uploaded combined or individual documents so recent years (2026, 2025, 2024...) appear at the very top and 2020 appears last!
+2. EXACT YEAR LABELING:
+   - Every item's "year" field MUST be just the clean year token: "2026", "2025", "2024", "2023", "2022", "2021", "2020", or "Specimen".
+   - Every item's "stickyNoteMarkScheme.yearLabel" MUST also state the exact year explicitly, e.g. "2026 Mark Scheme", "2025 Mark Scheme", ..., "2020 Mark Scheme", or "Specimen Mark Scheme".
+3. QUESTION EXTRACTION & STICKY-NOTE MARK SCHEME PAIRING:
+   - Include authentic questions on "${params.topicPrompt}" from the uploaded PDFs (both Question Paper wording/MCQ choices A–D or structured essay/short parts, and exact paperVariant & questionNumber).
+   - For the adjacent Sticky Note Mark Scheme ("stickyNoteMarkScheme"), write crisp, high-yield marking points directly matching that question & year from the uploaded Mark Schemes (or Cambridge marking standard if a specific year's MS is missing), plus "correctAnswer" (e.g. "Option B" for MCQs or core thesis/answer) and a short "examinerTip".
+4. Aim for 7–14 rich, well-matched topical questions covering as many years from 2026 down to 2020 as appear in the sources.`;
+
+  const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    { text: prompt },
+    ...pdfParts,
+  ];
+
+  const response = await callWithRetry((model) =>
+    ai.models.generateContent({
+      model,
+      contents: { parts: contents },
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+        responseMimeType: 'application/json',
+        responseSchema: COMPILED_TOPICAL_PACK_SCHEMA,
+      },
+    })
+  );
+
+  const parsed = parseGeminiJson(response.text, {} as Record<string, unknown>);
+  return sanitizeAndSortTopicalPack(parsed, params.templateId);
+}
+
+export async function editTopicalQuestionPack(params: {
+  currentPack: Record<string, unknown>;
+  instruction: string;
+}) {
+  const ai = getClient();
+  const prompt = `You are updating a student's Cambridge International AS Level Topical Question Paper & Sticky-Note Mark Scheme pack.
+
+Current Topical Pack JSON:
+${JSON.stringify(params.currentPack, null, 2).slice(0, 32000)}
+
+Student's Instruction:
+"${params.instruction}"
+
+Rules:
+- Apply ONLY what the student requested (editing question text, expanding sticky-note marking points, filtering/adding years, or changing "templateId" among "prism_studio", "citrus_botanical", "royal_editorial", "coral_pop", "emerald_atelier", "sunset_canvas").
+- Always maintain the strict 2026 → 2025 → 2024 → 2023 → 2022 → 2021 → 2020 ordering and explicit year numbers on every question and sticky-note mark scheme.
+- Return a brief "assistantReply" summarizing your update and the complete "updatedPack".`;
+
+  const response = await callWithRetry((model) =>
+    ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            assistantReply: { type: Type.STRING },
+            updatedPack: COMPILED_TOPICAL_PACK_SCHEMA,
+          },
+          required: ['assistantReply', 'updatedPack'],
+        },
+      },
+    })
+  );
+
+  const parsed = parseGeminiJson(response.text, {
+    assistantReply: 'Updated topical pack.',
+    updatedPack: params.currentPack,
+  }) as { assistantReply: string; updatedPack: Record<string, unknown> };
+
+  return {
+    assistantReply: parsed.assistantReply || 'Updated topical pack.',
+    updatedPack: sanitizeAndSortTopicalPack(
+      parsed.updatedPack || params.currentPack,
+      String(params.currentPack.templateId || 'prism_studio')
+    ),
+  };
+}
+
 
 
 

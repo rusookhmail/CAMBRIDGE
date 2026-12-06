@@ -18,15 +18,18 @@ import {
 } from 'lucide-react';
 import {
   CompiledNoteSpec,
+  CompiledTopicalPack,
   IllustratedTemplateId,
   NoteCategory,
   StudyDocument,
   StudyNote,
   Subject,
+  TopicalTemplateId,
 } from '../types';
 import { apiFetch, formatDateShort } from '../utils/api';
 import { ILLUSTRATED_TEMPLATES, IllustratedNoteCanvas } from '../components/IllustratedNoteCanvas';
 import { MarkdownView } from '../components/MarkdownView';
+import { TOPICAL_TEMPLATES, TopicalPackCanvas } from '../components/TopicalPackCanvas';
 
 interface NotesLibraryViewProps {
   subjects: Subject[];
@@ -91,7 +94,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [formContent, setFormContent] = useState('');
   const [creatingNew, setCreatingNew] = useState(false);
 
-  // AI Illustrated Notes Compiler state
+  // AI Compiler mode: Topical Q&A Pack (2026-2020) vs Illustrated Concept Spread
+  const [compilerFlavor, setCompilerFlavor] = useState<'topical' | 'illustrated'>('topical');
   const [compileSubjectId, setCompileSubjectId] = useState<string>(
     initialSubjectId || subjects[0]?.id || 'economics'
   );
@@ -99,7 +103,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [topicPrompt, setTopicPrompt] = useState('');
   const [templateId, setTemplateId] = useState<IllustratedTemplateId>('textbook_spread');
+  const [topicalTemplateId, setTopicalTemplateId] = useState<TopicalTemplateId>('prism_studio');
   const [compiledSpec, setCompiledSpec] = useState<CompiledNoteSpec | null>(null);
+  const [compiledTopicalPack, setCompiledTopicalPack] = useState<CompiledTopicalPack | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [compiling, setCompiling] = useState(false);
 
@@ -167,14 +173,25 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     loadNotes();
   }, [loadNotes]);
 
-  const selectedNoteSpec = useMemo<CompiledNoteSpec | null>(() => {
+  const selectedParsedJson = useMemo<CompiledNoteSpec | CompiledTopicalPack | null>(() => {
     if (!selectedNote?.illustrated_note_json) return null;
     try {
-      return JSON.parse(selectedNote.illustrated_note_json) as CompiledNoteSpec;
+      return JSON.parse(selectedNote.illustrated_note_json) as CompiledNoteSpec | CompiledTopicalPack;
     } catch {
       return null;
     }
   }, [selectedNote?.illustrated_note_json]);
+
+  const selectedIsTopical = Boolean(
+    selectedParsedJson &&
+      ((selectedParsedJson as CompiledTopicalPack).kind === 'topical_pack' ||
+        Array.isArray((selectedParsedJson as CompiledTopicalPack).questions))
+  );
+
+  const selectedNoteSpec = !selectedIsTopical ? (selectedParsedJson as CompiledNoteSpec | null) : null;
+  const selectedTopicalPack = selectedIsTopical ? (selectedParsedJson as CompiledTopicalPack | null) : null;
+
+  const activeCompiledPayload = compilerFlavor === 'topical' ? compiledTopicalPack : compiledSpec;
 
   const handleCompile = async (overrideTopic?: string) => {
     const promptToUse = (overrideTopic ?? topicPrompt).trim();
@@ -185,26 +202,51 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setCompilerError('');
     setSavedNotice(null);
     try {
-      const res = await apiFetch<{ noteSpec: CompiledNoteSpec }>('/api/notes/compile', {
-        method: 'POST',
-        body: JSON.stringify({
-          subjectId: compileSubjectId,
-          topicPrompt: promptToUse,
-          templateId,
-          documentIds: selectedDocIds,
-        }),
-      });
-      setCompiledSpec(res.noteSpec);
-      setEditingNoteId(null);
-      setSaveSubjectId(compileSubjectId);
-      setEditLog([
-        {
-          role: 'assistant',
-          text: `Compiled "${res.noteSpec.title}" on the ${
-            ILLUSTRATED_TEMPLATES.find((t) => t.id === res.noteSpec.templateId)?.name || res.noteSpec.templateId
-          } template. Inspect the text and template on the left or ask me to change either below.`,
-        },
-      ]);
+      if (compilerFlavor === 'topical') {
+        const res = await apiFetch<{ topicalPack: CompiledTopicalPack }>('/api/notes/compile-topical', {
+          method: 'POST',
+          body: JSON.stringify({
+            subjectId: compileSubjectId,
+            topicPrompt: promptToUse,
+            templateId: topicalTemplateId,
+            documentIds: selectedDocIds,
+          }),
+        });
+        setCompiledTopicalPack(res.topicalPack);
+        setCompiledSpec(null);
+        setEditingNoteId(null);
+        setSaveSubjectId(compileSubjectId);
+        setEditLog([
+          {
+            role: 'assistant',
+            text: `Compiled "${res.topicalPack.title}" (${res.topicalPack.questions.length} questions sorted 2026 → 2020 with Sticky Note Mark Schemes) on the ${
+              TOPICAL_TEMPLATES.find((t) => t.id === res.topicalPack.templateId)?.name || res.topicalPack.templateId
+            } template.`,
+          },
+        ]);
+      } else {
+        const res = await apiFetch<{ noteSpec: CompiledNoteSpec }>('/api/notes/compile', {
+          method: 'POST',
+          body: JSON.stringify({
+            subjectId: compileSubjectId,
+            topicPrompt: promptToUse,
+            templateId,
+            documentIds: selectedDocIds,
+          }),
+        });
+        setCompiledSpec(res.noteSpec);
+        setCompiledTopicalPack(null);
+        setEditingNoteId(null);
+        setSaveSubjectId(compileSubjectId);
+        setEditLog([
+          {
+            role: 'assistant',
+            text: `Compiled "${res.noteSpec.title}" on the ${
+              ILLUSTRATED_TEMPLATES.find((t) => t.id === res.noteSpec.templateId)?.name || res.noteSpec.templateId
+            } template. Inspect the text and template on the left or ask me to change either below.`,
+          },
+        ]);
+      }
     } catch (err) {
       setCompilerError((err as Error).message);
     } finally {
@@ -214,7 +256,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
   const handleEditViaAi = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!compiledSpec || !editInstruction.trim() || applyingEdit) return;
+    if (!activeCompiledPayload || !editInstruction.trim() || applyingEdit) return;
     const msg = editInstruction.trim();
     setEditInstruction('');
     setApplyingEdit(true);
@@ -222,19 +264,35 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setEditLog((prev) => [...prev, { role: 'user', text: msg }]);
 
     try {
-      const res = await apiFetch<{ assistantReply: string; updatedNote: CompiledNoteSpec }>(
-        '/api/notes/compile/edit',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            currentNote: compiledSpec,
-            instruction: msg,
-          }),
-        }
-      );
-      setCompiledSpec(res.updatedNote);
-      setTemplateId(res.updatedNote.templateId);
-      setEditLog((prev) => [...prev, { role: 'assistant', text: res.assistantReply }]);
+      if (compilerFlavor === 'topical' && compiledTopicalPack) {
+        const res = await apiFetch<{ assistantReply: string; updatedPack: CompiledTopicalPack }>(
+          '/api/notes/compile-topical/edit',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              currentPack: compiledTopicalPack,
+              instruction: msg,
+            }),
+          }
+        );
+        setCompiledTopicalPack(res.updatedPack);
+        setTopicalTemplateId(res.updatedPack.templateId);
+        setEditLog((prev) => [...prev, { role: 'assistant', text: res.assistantReply }]);
+      } else if (compiledSpec) {
+        const res = await apiFetch<{ assistantReply: string; updatedNote: CompiledNoteSpec }>(
+          '/api/notes/compile/edit',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              currentNote: compiledSpec,
+              instruction: msg,
+            }),
+          }
+        );
+        setCompiledSpec(res.updatedNote);
+        setTemplateId(res.updatedNote.templateId);
+        setEditLog((prev) => [...prev, { role: 'assistant', text: res.assistantReply }]);
+      }
     } catch (err) {
       setCompilerError((err as Error).message);
     } finally {
@@ -247,8 +305,13 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setCompiledSpec((prev) => (prev ? { ...prev, templateId: nextTemplateId } : prev));
   };
 
+  const handleSwitchTopicalTemplate = (nextTemplateId: TopicalTemplateId) => {
+    setTopicalTemplateId(nextTemplateId);
+    setCompiledTopicalPack((prev) => (prev ? { ...prev, templateId: nextTemplateId } : prev));
+  };
+
   const handleSaveToSubjectFolder = async () => {
-    if (!compiledSpec || savingToFolder) return;
+    if (!activeCompiledPayload || savingToFolder) return;
     setSavingToFolder(true);
     setCompilerError('');
     setSavedNotice(null);
@@ -258,7 +321,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
         body: JSON.stringify({
           subjectId: saveSubjectId,
           folderCategory: saveFolderCategory,
-          noteSpec: compiledSpec,
+          noteSpec: activeCompiledPayload,
           existingNoteId: editingNoteId,
         }),
       });
@@ -277,9 +340,23 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     }
   };
 
-  const openNoteInCompiler = (note: StudyNote, spec: CompiledNoteSpec) => {
-    setCompiledSpec(spec);
-    setTemplateId(spec.templateId);
+  const openNoteInCompiler = (note: StudyNote, spec: CompiledNoteSpec | CompiledTopicalPack) => {
+    const isTopical =
+      (spec as CompiledTopicalPack).kind === 'topical_pack' ||
+      Array.isArray((spec as CompiledTopicalPack).questions);
+    if (isTopical) {
+      const tp = spec as CompiledTopicalPack;
+      setCompilerFlavor('topical');
+      setCompiledTopicalPack(tp);
+      setCompiledSpec(null);
+      setTopicalTemplateId(tp.templateId);
+    } else {
+      const il = spec as CompiledNoteSpec;
+      setCompilerFlavor('illustrated');
+      setCompiledSpec(il);
+      setCompiledTopicalPack(null);
+      setTemplateId(il.templateId);
+    }
     setEditingNoteId(note.id);
     if (note.subject_id) {
       setCompileSubjectId(note.subject_id);
@@ -289,7 +366,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setEditLog([
       {
         role: 'assistant',
-        text: `Loaded "${note.title}" into the studio. Edit the text, switch templates, or ask AI for revisions before saving.`,
+        text: `Loaded "${note.title}" into the studio. Edit text, switch color templates, or ask AI for revisions before saving.`,
       },
     ]);
     setWorkspaceMode('compiler');
@@ -416,8 +493,40 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
       {workspaceMode === 'compiler' ? (
         <div className="space-y-6">
-          {/* Step 1: Compilation Bar */}
+          {/* Step 1: Compilation Bar + Flavor Switcher */}
           <section className="bg-[#F9FBFD]/95 dark:bg-[#101722]/95 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setCompilerFlavor('topical')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    compilerFlavor === 'topical'
+                      ? 'bg-indigo-700 text-white dark:bg-indigo-500 dark:text-slate-950 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  Topical Q&amp;A Pack (2026 → 2020 + Sticky Notes)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompilerFlavor('illustrated')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    compilerFlavor === 'illustrated'
+                      ? 'bg-teal-700 text-white dark:bg-teal-500 dark:text-slate-950 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  Illustrated Concept Notes
+                </button>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                {compilerFlavor === 'topical'
+                  ? 'Prioritised sequence: 2026 → 2025 → 2024 → 2023 → 2022 → 2021 → 2020'
+                  : 'Textbook spreads with SVG charts & Cambridge Mark Scheme'}
+              </span>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
               <div className="lg:col-span-3 space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
@@ -438,7 +547,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
               <div className="lg:col-span-6 space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Chapter, Topic, or Compilation Instructions
+                  {compilerFlavor === 'topical'
+                    ? 'Topic for 2026–2020 Question Paper & Sticky-Note Mark Scheme Pack'
+                    : 'Chapter, Topic, or Compilation Instructions'}
                 </label>
                 <input
                   type="text"
@@ -450,7 +561,11 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                       handleCompile();
                     }
                   }}
-                  placeholder="e.g. Chapter 2.4: Price Elasticity of Demand (PED) with Mexico Sugar Tax & 9708 Mark Scheme"
+                  placeholder={
+                    compilerFlavor === 'topical'
+                      ? 'e.g. Price Elasticity of Demand (PED) — extract 2026 first down to 2020'
+                      : 'e.g. Chapter 2.4: Price Elasticity of Demand (PED) with Mexico Sugar Tax & 9708 Mark Scheme'
+                  }
                   className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                 />
               </div>
@@ -460,15 +575,23 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   type="button"
                   onClick={() => handleCompile()}
                   disabled={compiling || !topicPrompt.trim()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-xl bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 disabled:opacity-50 transition-colors whitespace-nowrap"
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-xl disabled:opacity-50 transition-colors whitespace-nowrap ${
+                    compilerFlavor === 'topical'
+                      ? 'bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400'
+                      : 'bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400'
+                  }`}
                 >
                   {compiling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  {compiling ? 'Compiling Spread…' : 'Compile Notes & Template'}
+                  {compiling
+                    ? 'Compiling…'
+                    : compilerFlavor === 'topical'
+                    ? 'Compile Topical Pack (2026–2020)'
+                    : 'Compile Notes & Template'}
                 </button>
               </div>
             </div>
 
-            {/* Topic starters + Uploaded Source Selector */}
+            {/* Topic starters */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Try compiling:</span>
@@ -489,10 +612,16 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             {subjectDocs.length > 0 && (
               <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
                 <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Optional: Ground compilation in uploaded resources from {subjects.find((s) => s.id === compileSubjectId)?.name} (select up to 4)
+                  {compilerFlavor === 'topical'
+                    ? `Select Question Papers, Marking Schemes & Specimen files from ${
+                        subjects.find((s) => s.id === compileSubjectId)?.name
+                      } (up to 6 — leaves empty to auto-include uploaded past papers)`
+                    : `Optional: Ground compilation in uploaded resources from ${
+                        subjects.find((s) => s.id === compileSubjectId)?.name
+                      } (select up to 6)`}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {subjectDocs.slice(0, 12).map((doc) => {
+                  {subjectDocs.slice(0, 16).map((doc) => {
                     const checked = selectedDocIds.includes(doc.id);
                     return (
                       <button
@@ -502,7 +631,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           setSelectedDocIds((prev) =>
                             checked
                               ? prev.filter((id) => id !== doc.id)
-                              : prev.length < 4
+                              : prev.length < 6
                               ? [...prev, doc.id]
                               : prev
                           )
@@ -522,32 +651,61 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               </div>
             )}
 
-            {/* Template Row (Always selectable before or after compiling) */}
+            {/* Template Row */}
             <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <LayoutTemplate className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                Illustrative Template (pure text, tables & SVG charts — zero raster image generation)
+                {compilerFlavor === 'topical'
+                  ? 'Choose 1 of 6 Colorful Topical Question Paper & Sticky-Note Templates'
+                  : 'Illustrative Template (pure text, tables & SVG charts — zero raster image generation)'}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {ILLUSTRATED_TEMPLATES.map((tpl) => {
-                  const active = templateId === tpl.id;
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => handleSwitchTemplate(tpl.id)}
-                      className={`text-left p-3 rounded-xl border transition-colors ${
-                        active
-                          ? 'bg-teal-500/12 border-teal-500/50 text-slate-900 dark:text-white'
-                          : 'border-slate-200/80 dark:border-slate-800 bg-slate-100/50 dark:bg-[#141D2B] text-slate-600 dark:text-slate-300 hover:border-teal-500/35'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">{tpl.name}</div>
-                      <p className="text-[11px] opacity-80 leading-snug mt-1">{tpl.subtitle}</p>
-                    </button>
-                  );
-                })}
-              </div>
+
+              {compilerFlavor === 'topical' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {TOPICAL_TEMPLATES.map((tpl) => {
+                    const active = topicalTemplateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleSwitchTopicalTemplate(tpl.id)}
+                        className={`text-left p-3 rounded-xl border transition-colors ${
+                          active
+                            ? 'bg-indigo-500/12 border-indigo-500/60 text-slate-900 dark:text-white'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-100/50 dark:bg-[#141D2B] text-slate-600 dark:text-slate-300 hover:border-indigo-500/35'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`w-4 h-4 rounded-full bg-gradient-to-br shrink-0 ${tpl.swatch}`} />
+                          <span className="text-xs font-semibold">{tpl.name}</span>
+                        </div>
+                        <p className="text-[11px] opacity-80 leading-snug mt-1">{tpl.subtitle}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {ILLUSTRATED_TEMPLATES.map((tpl) => {
+                    const active = templateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleSwitchTemplate(tpl.id)}
+                        className={`text-left p-3 rounded-xl border transition-colors ${
+                          active
+                            ? 'bg-teal-500/12 border-teal-500/50 text-slate-900 dark:text-white'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-100/50 dark:bg-[#141D2B] text-slate-600 dark:text-slate-300 hover:border-teal-500/35'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{tpl.name}</div>
+                        <p className="text-[11px] opacity-80 leading-snug mt-1">{tpl.subtitle}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
 
@@ -574,7 +732,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
           )}
 
           {/* Step 2 & 3: Text + Template Inspector + AI Edit Chat + Preview Together */}
-          {compiledSpec && (
+          {activeCompiledPayload && (
             <div className="space-y-4">
               {/* Preview Toolbar + Save to Subject Folder */}
               <div className="bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
@@ -679,119 +837,194 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
                     <div className="p-4 space-y-4 max-h-[540px] overflow-y-auto text-xs">
                       {inspectorTab === 'text' ? (
-                        <div className="space-y-4">
-                          <div className="space-y-1.5">
-                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Title & Chapter Badge
-                            </label>
-                            <div className="grid grid-cols-3 gap-2">
+                        compilerFlavor === 'topical' && compiledTopicalPack ? (
+                          <div className="space-y-4">
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Pack Title
+                              </label>
                               <input
                                 type="text"
-                                value={compiledSpec.chapterBadge}
+                                value={compiledTopicalPack.title}
                                 onChange={(e) =>
-                                  setCompiledSpec({ ...compiledSpec, chapterBadge: e.target.value })
+                                  setCompiledTopicalPack({ ...compiledTopicalPack, title: e.target.value })
                                 }
-                                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
                               />
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Overview Summary
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={compiledTopicalPack.overviewSummary}
+                                onChange={(e) =>
+                                  setCompiledTopicalPack({ ...compiledTopicalPack, overviewSummary: e.target.value })
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Questions &amp; Sticky Notes ({compiledTopicalPack.questions.length})
+                              </div>
+                              {compiledTopicalPack.questions.map((q, qIdx) => (
+                                <div
+                                  key={q.id || qIdx}
+                                  className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                                >
+                                  <div className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                                    [{q.year}] {q.questionNumber} · {q.paperVariant}
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    value={q.questionText}
+                                    onChange={(e) => {
+                                      const next = [...compiledTopicalPack.questions];
+                                      next[qIdx] = { ...q, questionText: e.target.value };
+                                      setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                    }}
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : compiledSpec ? (
+                          <div className="space-y-4">
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Title & Chapter Badge
+                              </label>
+                              <div className="grid grid-cols-3 gap-2">
+                                <input
+                                  type="text"
+                                  value={compiledSpec.chapterBadge}
+                                  onChange={(e) =>
+                                    setCompiledSpec({ ...compiledSpec, chapterBadge: e.target.value })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                                />
+                                <input
+                                  type="text"
+                                  value={compiledSpec.title}
+                                  onChange={(e) =>
+                                    setCompiledSpec({ ...compiledSpec, title: e.target.value })
+                                  }
+                                  className="col-span-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Core Definition
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={compiledSpec.coreDefinition}
+                                onChange={(e) =>
+                                  setCompiledSpec({ ...compiledSpec, coreDefinition: e.target.value })
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Formula / Core Principle
+                              </label>
                               <input
                                 type="text"
-                                value={compiledSpec.title}
+                                value={compiledSpec.formulaOrPrinciple}
                                 onChange={(e) =>
-                                  setCompiledSpec({ ...compiledSpec, title: e.target.value })
+                                  setCompiledSpec({ ...compiledSpec, formulaOrPrinciple: e.target.value })
                                 }
-                                className="col-span-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Real-World Case Study ({compiledSpec.realWorldCaseStudy.title})
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={compiledSpec.realWorldCaseStudy.narrative}
+                                onChange={(e) =>
+                                  setCompiledSpec({
+                                    ...compiledSpec,
+                                    realWorldCaseStudy: {
+                                      ...compiledSpec.realWorldCaseStudy,
+                                      narrative: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Scholar&apos;s Lens Quote
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={compiledSpec.scholarsLens.quoteOrPrinciple}
+                                onChange={(e) =>
+                                  setCompiledSpec({
+                                    ...compiledSpec,
+                                    scholarsLens: {
+                                      ...compiledSpec.scholarsLens,
+                                      quoteOrPrinciple: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                               />
                             </div>
                           </div>
-
-                          <div className="space-y-1.5">
-                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Core Definition
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={compiledSpec.coreDefinition}
-                              onChange={(e) =>
-                                setCompiledSpec({ ...compiledSpec, coreDefinition: e.target.value })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Formula / Core Principle
-                            </label>
-                            <input
-                              type="text"
-                              value={compiledSpec.formulaOrPrinciple}
-                              onChange={(e) =>
-                                setCompiledSpec({ ...compiledSpec, formulaOrPrinciple: e.target.value })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Real-World Case Study ({compiledSpec.realWorldCaseStudy.title})
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={compiledSpec.realWorldCaseStudy.narrative}
-                              onChange={(e) =>
-                                setCompiledSpec({
-                                  ...compiledSpec,
-                                  realWorldCaseStudy: {
-                                    ...compiledSpec.realWorldCaseStudy,
-                                    narrative: e.target.value,
-                                  },
-                                })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Scholar&apos;s Lens Quote
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={compiledSpec.scholarsLens.quoteOrPrinciple}
-                              onChange={(e) =>
-                                setCompiledSpec({
-                                  ...compiledSpec,
-                                  scholarsLens: {
-                                    ...compiledSpec.scholarsLens,
-                                    quoteOrPrinciple: e.target.value,
-                                  },
-                                })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-                            />
-                          </div>
-                        </div>
+                        ) : null
                       ) : (
                         <div className="space-y-2.5">
                           <div className="text-slate-500 dark:text-slate-400">
-                            Switch visual template immediately without losing your compiled text:
+                            Switch color template immediately without losing your compiled questions or text:
                           </div>
-                          {ILLUSTRATED_TEMPLATES.map((tpl) => (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => handleSwitchTemplate(tpl.id)}
-                              className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                                compiledSpec.templateId === tpl.id
-                                  ? 'bg-teal-500/12 border-teal-500/50 text-slate-900 dark:text-white'
-                                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/50'
-                              }`}
-                            >
-                              <div className="font-semibold">{tpl.name}</div>
-                              <div className="text-[11px] opacity-80 mt-0.5">{tpl.subtitle}</div>
-                            </button>
-                          ))}
+                          {compilerFlavor === 'topical'
+                            ? TOPICAL_TEMPLATES.map((tpl) => (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() => handleSwitchTopicalTemplate(tpl.id)}
+                                  className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                                    compiledTopicalPack?.templateId === tpl.id
+                                      ? 'bg-indigo-500/12 border-indigo-500/60 text-slate-900 dark:text-white'
+                                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 font-semibold">
+                                    <span className={`w-3.5 h-3.5 rounded-full bg-gradient-to-br ${tpl.swatch}`} />
+                                    {tpl.name}
+                                  </div>
+                                  <div className="text-[11px] opacity-80 mt-0.5">{tpl.subtitle}</div>
+                                </button>
+                              ))
+                            : ILLUSTRATED_TEMPLATES.map((tpl) => (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() => handleSwitchTemplate(tpl.id)}
+                                  className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                                    compiledSpec?.templateId === tpl.id
+                                      ? 'bg-teal-500/12 border-teal-500/50 text-slate-900 dark:text-white'
+                                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/50'
+                                  }`}
+                                >
+                                  <div className="font-semibold">{tpl.name}</div>
+                                  <div className="text-[11px] opacity-80 mt-0.5">{tpl.subtitle}</div>
+                                </button>
+                              ))}
                         </div>
                       )}
                     </div>
@@ -825,7 +1058,11 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           type="text"
                           value={editInstruction}
                           onChange={(e) => setEditInstruction(e.target.value)}
-                          placeholder="e.g. Change example to UK fuel duty, or switch to Exam Blueprint…"
+                          placeholder={
+                            compilerFlavor === 'topical'
+                              ? 'e.g. Expand 2026 sticky note bullets, or switch to Sunset Berry…'
+                              : 'e.g. Change example to UK fuel duty, or switch to Exam Blueprint…'
+                          }
                           className="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                         />
                         <button
@@ -841,9 +1078,16 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   </div>
                 )}
 
-                {/* RIGHT PANE (or FULL): Combined Preview of Text + Template Together */}
+                {/* RIGHT PANE (or FULL): Combined Preview */}
                 <div className={`${previewLayout === 'split' ? 'xl:col-span-7' : 'xl:col-span-12'} space-y-4`}>
-                  <IllustratedNoteCanvas spec={compiledSpec} />
+                  {compilerFlavor === 'topical' && compiledTopicalPack ? (
+                    <TopicalPackCanvas
+                      pack={compiledTopicalPack}
+                      onSwitchTemplate={handleSwitchTopicalTemplate}
+                    />
+                  ) : compiledSpec ? (
+                    <IllustratedNoteCanvas spec={compiledSpec} />
+                  ) : null}
 
                   {previewLayout === 'full' && (
                     <form
@@ -858,7 +1102,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                         type="text"
                         value={editInstruction}
                         onChange={(e) => setEditInstruction(e.target.value)}
-                        placeholder="Ask AI to edit any text, change the diagram/example, or switch template…"
+                        placeholder="Ask AI to edit any question, sticky note, or switch color template…"
                         className="flex-1 min-w-[220px] px-3.5 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                       />
                       <button
@@ -876,14 +1120,18 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             </div>
           )}
 
-          {!compiledSpec && !compiling && (
+          {!activeCompiledPayload && !compiling && (
             <div className="bg-[#F9FBFD]/80 dark:bg-[#101722]/85 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3">
               <BookOpen className="w-8 h-8 text-teal-500 mx-auto" />
               <h3 className="text-lg font-semibold font-display text-slate-800 dark:text-slate-100">
-                Ready to Compile Textbook-Grade Illustrated Notes
+                {compilerFlavor === 'topical'
+                  ? 'Ready to Compile 2026 → 2020 Topical Questions & Sticky-Note Mark Schemes'
+                  : 'Ready to Compile Textbook-Grade Illustrated Notes'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-                Pick a subject and enter any syllabus topic above (or click one of the starter topics). AI compiles the text directly onto an illustrated spread with tables, SVG diagrams, Scholar&apos;s Lens, and Cambridge Mark Scheme notes—ready for you to inspect, edit, preview together, and save to the subject&apos;s folder.
+                {compilerFlavor === 'topical'
+                  ? 'Pick a subject, enter a syllabus topic, and select any of the 6 colorful sticky-note templates. Questions are extracted with 2026 first down to 2020 last, paired alongside year-stamped sticky-note mark schemes.'
+                  : 'Pick a subject and enter any syllabus topic above (or click one of the starter topics). AI compiles the text directly onto an illustrated spread with tables, SVG diagrams, Scholar’s Lens, and Cambridge Mark Scheme notes.'}
               </p>
             </div>
           )}
@@ -1069,7 +1317,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {selectedNoteSpec && (
+                      {selectedParsedJson && (
                         <>
                           <button
                             type="button"
@@ -1078,11 +1326,15 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                             }
                             className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200/80 dark:border-slate-700 hover:bg-slate-100/75 dark:hover:bg-slate-800"
                           >
-                            {archiveViewFormat === 'illustrated' ? 'View Text Only' : 'View Illustrated Spread'}
+                            {archiveViewFormat === 'illustrated'
+                              ? 'View Text Only'
+                              : selectedIsTopical
+                              ? 'View Topical Sticky-Note Template'
+                              : 'View Illustrated Spread'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => openNoteInCompiler(selectedNote, selectedNoteSpec)}
+                            onClick={() => openNoteInCompiler(selectedNote, selectedParsedJson)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950"
                           >
                             <Sparkles className="w-3.5 h-3.5" />
@@ -1090,7 +1342,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           </button>
                         </>
                       )}
-                      {!selectedNoteSpec && (
+                      {!selectedParsedJson && (
                         <button
                           onClick={() => startEditNote(selectedNote)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200/80 dark:border-slate-700 hover:bg-slate-100/75 dark:hover:bg-slate-800"
@@ -1108,8 +1360,14 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     </div>
                   </div>
 
-                  {selectedNoteSpec && archiveViewFormat === 'illustrated' ? (
-                    <IllustratedNoteCanvas spec={selectedNoteSpec} />
+                  {selectedParsedJson && archiveViewFormat === 'illustrated' ? (
+                    selectedIsTopical && selectedTopicalPack ? (
+                      <TopicalPackCanvas pack={selectedTopicalPack} />
+                    ) : selectedNoteSpec ? (
+                      <IllustratedNoteCanvas spec={selectedNoteSpec} />
+                    ) : (
+                      <MarkdownView content={selectedNote.content} />
+                    )
                   ) : (
                     <MarkdownView content={selectedNote.content} />
                   )}

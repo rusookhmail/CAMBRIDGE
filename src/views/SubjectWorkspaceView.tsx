@@ -22,13 +22,13 @@ import {
 import { StudyDocument, Subject, SyllabusTopic } from '../types';
 import {
   apiFetch,
-  consumeLastCloudSyncError,
   formatBytes,
   formatDateShort,
   isPaperOneDocument,
   safeHref,
 } from '../utils/api';
 import { McqPracticeModal } from '../components/McqPracticeModal';
+import { enqueueDocumentUpload, onBackgroundUploadComplete } from '../utils/uploadQueue';
 import { WorkspaceRoute } from './DashboardView';
 
 interface SubjectWorkspaceViewProps {
@@ -39,7 +39,8 @@ interface SubjectWorkspaceViewProps {
   onDataChanged: () => void;
 }
 
-const YEARS = ['Compiled Pack', '2026', '2025', '2024', '2023', '2022', '2021'];
+type PastPaperSectionKey = 'question_paper' | 'mark_scheme' | 'examiner_report' | 'specimen';
+
 const LIBRARY_CATEGORIES = ['Textbook', 'Personal Notes', 'Lecture PDF', 'Study Material', 'Other'];
 const EXTRA_CATEGORIES = ['Economics Article', 'Research Paper', 'Book', 'Academic Publication', 'Website', 'Other'];
 
@@ -51,7 +52,7 @@ function extractCambridgeSig(doc: StudyDocument): string | null {
   const codeMatch = lower.match(/\b(9\d{3})[_\-\s]/);
   const subjCode = codeMatch ? codeMatch[1] : '';
   const sessionMatch = lower.match(/(?:^|[_\-\s])([smw])(\d{2})(?:[_\-\s\.]|$)/);
-  const pvMatch = lower.match(/(?:qp|ms|er|gt)[_\-\s](\d)(\d)?/);
+  const pvMatch = lower.match(/(?:qp|ms|er|gt|sp)[_\-\s](\d)(\d)?/);
   if (sessionMatch && pvMatch) {
     const token = `${sessionMatch[1]}${sessionMatch[2]}`;
     const variant = pvMatch[2] ? `${pvMatch[1]}${pvMatch[2]}` : pvMatch[1];
@@ -68,7 +69,7 @@ function normalizeBaseName(raw: string | null | undefined): string {
   return (raw || '')
     .toLowerCase()
     .replace(/\.[a-z0-9]{2,5}$/i, '')
-    .replace(/\b(question[\s_-]*paper|mark(?:ing)?[\s_-]*scheme|examiner[\s_-]*report|qp|ms|er)\b/gi, ' ')
+    .replace(/\b(question[\s_-]*paper|mark(?:ing)?[\s_-]*scheme|examiner[\s_-]*report|specimen|qp|ms|er|sp)\b/gi, ' ')
     .replace(/[^a-z0-9]+/g, '');
 }
 
@@ -83,7 +84,7 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   const [documents, setDocuments] = useState<StudyDocument[]>([]);
   const [syllabusTopics, setSyllabusTopics] = useState<SyllabusTopic[]>([]);
   const [loading, setLoading] = useState(true);
-  const [uploadingSections, setUploadingSections] = useState<Record<string, boolean>>({});
+  const [uploadingUrl, setUploadingUrl] = useState(false);
   const [analyzingBySubject, setAnalyzingBySubject] = useState<Record<string, boolean>>({});
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
@@ -92,10 +93,13 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   // Library upload state
   const [libCategory, setLibCategory] = useState('Textbook');
 
-  // Past papers state (default 2026, no session/variant clutter)
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [ppCategory, setPpCategory] = useState<'question_paper' | 'mark_scheme' | 'examiner_report'>('question_paper');
-  const [ppPaperNumber, setPpPaperNumber] = useState('');
+  // Past papers 4 clean sections: Past Year Papers, Marking Schemes, Examiner Reports, Specimen
+  const [ppSection, setPpSection] = useState<PastPaperSectionKey>('question_paper');
+  const [ppPaperNumber, setPpPaperNumber] = useState('Paper 1');
+  const [ppExaminerYearRange, setPpExaminerYearRange] = useState('');
+  const [ppSpecimenRole, setPpSpecimenRole] = useState<'Specimen Question Paper' | 'Specimen Mark Scheme'>(
+    'Specimen Question Paper'
+  );
   const [pairedQpId, setPairedQpId] = useState('');
 
   // Extra resources state
@@ -137,61 +141,51 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     loadWorkspaceData();
   }, [loadWorkspaceData]);
 
-  const isUploadingSection = (sec: 'library' | 'syllabus' | 'past_paper' | 'extra') =>
-    Boolean(uploadingSections[`${subject.id}:${sec}`]);
+  // Refresh automatically whenever a background upload completes for this subject
+  useEffect(() => {
+    return onBackgroundUploadComplete((uploadedSubjectId) => {
+      if (uploadedSubjectId === subject.id) {
+        loadWorkspaceData();
+      }
+    });
+  }, [subject.id, loadWorkspaceData]);
+
   const analyzingSyllabus = Boolean(analyzingBySubject[subject.id]);
 
-  const handleFileUpload = async (
+  const handleFileUpload = (
     files: FileList | null,
     section: 'library' | 'syllabus' | 'past_paper' | 'extra',
     extraFields: Record<string, string> = {},
-    inputEl?: HTMLInputElement | null
+    inputEl?: HTMLInputElement | null,
+    queueLabel?: string
   ) => {
     if (!files || files.length === 0) return;
-    const targetSubjectId = subject.id;
-    const uploadKey = `${targetSubjectId}:${section}`;
-    setUploadingSections((prev) => ({ ...prev, [uploadKey]: true }));
     setError('');
-    try {
-      const formData = new FormData();
-      Array.from(files).forEach((f) => formData.append('files', f));
-      formData.append('section', section);
-      Object.entries(extraFields).forEach(([k, v]) => formData.append(k, v));
+    const label =
+      queueLabel ||
+      extraFields.paper_number ||
+      extraFields.category ||
+      (section === 'syllabus' ? 'Syllabus' : 'Study Files');
 
-      const created = await apiFetch<StudyDocument[]>(`/api/subjects/${targetSubjectId}/documents/upload`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (section === 'past_paper' && Array.isArray(created) && created[0]?.year === 'Compiled Pack') {
-        setSelectedYear('Compiled Pack');
-      }
-      const syncErr = consumeLastCloudSyncError();
-      await loadWorkspaceData();
-      onDataChanged();
-      if (syncErr) {
-        setError(`Saved locally, but cloud backup failed: ${syncErr}`);
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      if (inputEl) inputEl.value = '';
-      setUploadingSections((prev) => {
-        const next = { ...prev };
-        delete next[uploadKey];
-        return next;
-      });
-    }
+    enqueueDocumentUpload({
+      subjectId: subject.id,
+      subjectName: subject.name,
+      section,
+      label,
+      files: Array.from(files),
+      extraFields,
+    });
+
+    if (inputEl) inputEl.value = '';
   };
 
   const handleAddUrlResource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!extraUrlTitle.trim() || !extraUrl.trim()) return;
-    const targetSubjectId = subject.id;
-    const uploadKey = `${targetSubjectId}:extra`;
-    setUploadingSections((prev) => ({ ...prev, [uploadKey]: true }));
+    setUploadingUrl(true);
     setError('');
     try {
-      await apiFetch(`/api/subjects/${targetSubjectId}/documents/url`, {
+      await apiFetch(`/api/subjects/${subject.id}/documents/url`, {
         method: 'POST',
         body: JSON.stringify({
           title: extraUrlTitle.trim(),
@@ -208,11 +202,7 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setUploadingSections((prev) => {
-        const next = { ...prev };
-        delete next[uploadKey];
-        return next;
-      });
+      setUploadingUrl(false);
     }
   };
 
@@ -308,23 +298,37 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
   );
   const syllabusDocs = documents.filter((d) => d.section === 'syllabus');
   const pastPaperDocs = documents.filter((d) => d.section === 'past_paper');
-  const unsortedPastPapers = pastPaperDocs.filter((d) => !d.year || !YEARS.includes(d.year));
-  const yearPapers =
-    selectedYear === 'Other' ? unsortedPastPapers : pastPaperDocs.filter((d) => d.year === selectedYear);
-  const yearQuestionPapers = yearPapers.filter((d) => d.category === 'question_paper');
+
+  const ppQuestionPapers = pastPaperDocs.filter((d) => d.category === 'question_paper');
+  const ppMarkSchemes = pastPaperDocs.filter((d) => d.category === 'mark_scheme');
+  const ppExaminerReports = pastPaperDocs.filter((d) => d.category === 'examiner_report');
+  const ppSpecimens = pastPaperDocs.filter((d) => d.category === 'specimen');
+  const allPairableQps = pastPaperDocs.filter(
+    (d) =>
+      d.category === 'question_paper' ||
+      (d.category === 'specimen' && !/mark/i.test(`${d.session || ''} ${d.title || ''}`))
+  );
+
   const extraDocs = documents.filter(
     (d) =>
       d.section === 'extra' &&
       (!searchQuery || d.title.toLowerCase().includes(searchQuery.toLowerCase()) || d.category.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  // Strict 1-to-1 pair helper for Question Paper -> Mark Scheme & Examiner Report
+  // Strict 1-to-1 pair helper for Question Paper / Specimen -> Mark Scheme & Examiner Report
   const findPairedDocs = (qp: StudyDocument) => {
     const qpSig = extractCambridgeSig(qp);
     const qpBase = normalizeBaseName(qp.filename || qp.title);
 
     const matchSupport = (category: 'mark_scheme' | 'examiner_report') => {
-      const candidates = pastPaperDocs.filter((d) => d.category === category);
+      const candidates =
+        category === 'mark_scheme'
+          ? pastPaperDocs.filter(
+              (d) =>
+                d.category === 'mark_scheme' ||
+                (d.category === 'specimen' && /mark/i.test(`${d.session || ''} ${d.title || ''}`))
+            )
+          : pastPaperDocs.filter((d) => d.category === category);
       const explicit = candidates.find((d) => d.linked_paper_key === `qp:${qp.id}`);
       if (explicit) return explicit;
 
@@ -473,23 +477,20 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </div>
 
                 <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {isUploadingSection('library') ? (
-                    <Loader2 className="w-6 h-6 animate-spin text-teal-700 mb-2" />
-                  ) : (
-                    <Upload className="w-6 h-6 text-slate-400 mb-2" />
-                  )}
+                  <Upload className="w-6 h-6 text-slate-400 mb-2" />
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {isUploadingSection('library') ? 'Uploading & Indexing PDF…' : 'Select PDF or Text Files'}
+                    Select PDF or Text Files
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                    Multiple files supported · Max 50 MB each
+                    Uploads run in background · You can switch tabs freely
                   </span>
                   <input
                     type="file"
                     multiple
                     accept=".pdf,.txt,.md"
-                    disabled={isUploadingSection('library')}
-                    onChange={(e) => handleFileUpload(e.target.files, 'library', { category: libCategory }, e.currentTarget)}
+                    onChange={(e) =>
+                      handleFileUpload(e.target.files, 'library', { category: libCategory }, e.currentTarget, libCategory)
+                    }
                     className="hidden"
                   />
                 </label>
@@ -593,19 +594,16 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </p>
 
                 <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-5 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {isUploadingSection('syllabus') ? (
-                    <Loader2 className="w-5 h-5 animate-spin text-teal-700 mb-1.5" />
-                  ) : (
-                    <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
-                  )}
+                  <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {isUploadingSection('syllabus') ? 'Uploading Syllabus…' : 'Upload Official Syllabus PDF'}
+                    Upload Official Syllabus PDF
                   </span>
                   <input
                     type="file"
                     accept=".pdf"
-                    disabled={isUploadingSection('syllabus')}
-                    onChange={(e) => handleFileUpload(e.target.files, 'syllabus', { category: 'Syllabus' }, e.currentTarget)}
+                    onChange={(e) =>
+                      handleFileUpload(e.target.files, 'syllabus', { category: 'Syllabus' }, e.currentTarget, 'Syllabus')
+                    }
                     className="hidden"
                   />
                 </label>
@@ -756,98 +754,125 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
             </div>
           )}
 
-          {/* SECTION C: PAST YEAR PAPERS (2026–2021) */}
+          {/* SECTION C: 4 CLEAN SECTIONS (PAST YEAR PAPERS, MARKING SCHEMES, EXAMINER REPORTS, SPECIMEN) */}
           {tab === 'past_papers' && (
             <div className="space-y-6">
-              {/* Year Folders Strip */}
+              {/* 4 Clean Section Tabs + Topical Q&A Studio Shortcut */}
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  {YEARS.map((yr) => {
-                    const count = pastPaperDocs.filter((d) => d.year === yr).length;
-                    return (
-                      <button
-                        key={yr}
-                        onClick={() => setSelectedYear(yr)}
-                        className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                          selectedYear === yr
-                            ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-500 dark:text-slate-950 dark:border-teal-500'
-                            : 'bg-[#F9FBFD] dark:bg-[#131B24] border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100/75 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                        <span className="font-mono">{yr}</span>
-                        <span className="font-mono opacity-75 tabular-nums">({count})</span>
-                      </button>
-                    );
-                  })}
-                  {unsortedPastPapers.length > 0 && (
+                  {[
+                    { id: 'question_paper' as const, label: 'Past Year Papers', count: ppQuestionPapers.length },
+                    { id: 'mark_scheme' as const, label: 'Marking Schemes', count: ppMarkSchemes.length },
+                    { id: 'examiner_report' as const, label: 'Examiner Reports', count: ppExaminerReports.length },
+                    { id: 'specimen' as const, label: 'Specimen', count: ppSpecimens.length },
+                  ].map((sec) => (
                     <button
-                      onClick={() => setSelectedYear('Other')}
+                      key={sec.id}
+                      type="button"
+                      onClick={() => setPpSection(sec.id)}
                       className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                        selectedYear === 'Other'
+                        ppSection === sec.id
                           ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-500 dark:text-slate-950 dark:border-teal-500'
                           : 'bg-[#F9FBFD] dark:bg-[#131B24] border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100/75 dark:hover:bg-slate-800'
                       }`}
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
-                      <span className="font-mono">Other</span>
-                      <span className="font-mono opacity-75 tabular-nums">({unsortedPastPapers.length})</span>
+                      <span>{sec.label}</span>
+                      <span className="font-mono opacity-75 tabular-nums">({sec.count})</span>
                     </button>
-                  )}
+                  ))}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'notes', mode: 'compiler', subjectId: subject.id })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Compile Topical Q&amp;A (2026–2020)
+                </button>
               </div>
 
-              {/* Upload Bar for Selected Year */}
+              {/* Non-Blocking Upload Panel for the Active Past Papers Section */}
               <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                    Upload {selectedYear === 'Compiled Pack' ? 'Compiled Multi-Year Pack' : selectedYear === 'Other' ? '2026' : selectedYear} Cambridge Papers
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {selectedYear === 'Compiled Pack'
-                      ? 'Upload combined multi-year PDFs (e.g. Paper 1 Pack, Paper 2 Pack, Mark Scheme Pack). Pair the MS Pack to its Question Paper Pack 1-to-1 and the AI automatically samples papers across every year and variant.'
-                      : 'Upload Question Papers, Mark Schemes, and Examiner Reports as separate PDFs—or switch to Compiled Pack for combined multi-year PDFs.'}
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
+                      {ppSection === 'question_paper'
+                        ? 'Upload Past Year Question Papers (Combined 2020–2026 or Single)'
+                        : ppSection === 'mark_scheme'
+                        ? 'Upload Marking Schemes (Combined 2020–2026 or Single)'
+                        : ppSection === 'examiner_report'
+                        ? 'Upload Examiner Reports'
+                        : 'Upload Specimen Papers & Specimen Mark Schemes'}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Uploads run seamlessly in the background — pick Paper 1 or Paper 2 and queue multiple uploads across sections without waiting.
+                    </p>
+                  </div>
                 </div>
 
-                <div className={`grid grid-cols-1 gap-3 ${ppCategory === 'question_paper' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Document Type</label>
-                    <select
-                      value={ppCategory}
-                      onChange={(e) => setPpCategory(e.target.value as typeof ppCategory)}
-                      className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
-                    >
-                      <option value="question_paper">1. Question Paper</option>
-                      <option value="mark_scheme">2. Mark Scheme</option>
-                      <option value="examiner_report">3. Examiner Report</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Paper</label>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Paper Division</label>
                     <select
                       value={ppPaperNumber}
                       onChange={(e) => setPpPaperNumber(e.target.value)}
                       className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
                     >
-                      <option value="">Auto-detect from filename</option>
                       <option value="Paper 1">Paper 1 (MCQ)</option>
-                      <option value="Paper 2">Paper 2 (Essay)</option>
+                      <option value="Paper 2">Paper 2 (Essay / Structured)</option>
                       <option value="Paper 3">Paper 3</option>
                       <option value="Paper 4">Paper 4</option>
+                      <option value="">Auto-detect from filename</option>
                     </select>
                   </div>
-                  {ppCategory !== 'question_paper' && (
+
+                  {ppSection === 'examiner_report' && (
                     <div>
-                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Pair with Question Paper</label>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Year / Year Range (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={ppExaminerYearRange}
+                        onChange={(e) => setPpExaminerYearRange(e.target.value)}
+                        placeholder="e.g. 2020–2026 or 2025"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
+                      />
+                    </div>
+                  )}
+
+                  {ppSection === 'specimen' && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Specimen Type</label>
+                      <select
+                        value={ppSpecimenRole}
+                        onChange={(e) => setPpSpecimenRole(e.target.value as typeof ppSpecimenRole)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
+                      >
+                        <option value="Specimen Question Paper">Specimen Question Paper</option>
+                        <option value="Specimen Mark Scheme">Specimen Mark Scheme</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {(ppSection === 'mark_scheme' ||
+                    ppSection === 'examiner_report' ||
+                    (ppSection === 'specimen' && ppSpecimenRole === 'Specimen Mark Scheme')) && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Pair with Question Paper
+                      </label>
                       <select
                         value={pairedQpId}
                         onChange={(e) => setPairedQpId(e.target.value)}
                         className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-100/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"
                       >
-                        <option value="">Auto-match by filename only</option>
-                        {yearQuestionPapers.map((qp) => (
+                        <option value="">Auto-match or standalone</option>
+                        {allPairableQps.map((qp) => (
                           <option key={qp.id} value={qp.id}>
+                            {qp.paper_number ? `${qp.paper_number} · ` : ''}
                             {qp.title}
                           </option>
                         ))}
@@ -857,28 +882,52 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </div>
 
                 <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg py-3.5 px-4 cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                  {isUploadingSection('past_paper') ? <Loader2 className="w-4 h-4 animate-spin text-teal-700" /> : <Upload className="w-4 h-4 text-slate-500" />}
+                  <Upload className="w-4 h-4 text-slate-500" />
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {isUploadingSection('past_paper')
-                      ? 'Uploading & Indexing PDFs…'
-                      : `Upload PDF(s) into ${selectedYear === 'Other' ? '2026' : selectedYear}`}
+                    Click to Upload PDF(s) into{' '}
+                    {ppSection === 'question_paper'
+                      ? `Past Year Papers (${ppPaperNumber || 'Auto'})`
+                      : ppSection === 'mark_scheme'
+                      ? `Marking Schemes (${ppPaperNumber || 'Auto'})`
+                      : ppSection === 'examiner_report'
+                      ? 'Examiner Reports'
+                      : `Specimen (${ppSpecimenRole})`}
                   </span>
                   <input
                     type="file"
                     multiple
                     accept=".pdf"
-                    disabled={isUploadingSection('past_paper')}
                     onChange={(e) =>
                       handleFileUpload(
                         e.target.files,
                         'past_paper',
                         {
-                          year: selectedYear === 'Other' ? '2026' : selectedYear,
-                          category: ppCategory,
+                          category: ppSection,
                           paper_number: ppPaperNumber,
-                          pairedQpId: ppCategory !== 'question_paper' ? pairedQpId : '',
+                          year:
+                            ppSection === 'examiner_report'
+                              ? ppExaminerYearRange.trim()
+                              : ppSection === 'specimen'
+                              ? 'Specimen'
+                              : '',
+                          specimenRole: ppSection === 'specimen' ? ppSpecimenRole : '',
+                          pairedQpId:
+                            ppSection === 'mark_scheme' ||
+                            ppSection === 'examiner_report' ||
+                            (ppSection === 'specimen' && ppSpecimenRole === 'Specimen Mark Scheme')
+                              ? pairedQpId
+                              : '',
                         },
-                        e.currentTarget
+                        e.currentTarget,
+                        `${
+                          ppSection === 'question_paper'
+                            ? 'Past Papers'
+                            : ppSection === 'mark_scheme'
+                            ? 'Mark Schemes'
+                            : ppSection === 'examiner_report'
+                            ? 'Examiner Reports'
+                            : 'Specimen'
+                        } · ${ppPaperNumber || 'Auto'}`
                       )
                     }
                     className="hidden"
@@ -886,37 +935,40 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                 </label>
               </div>
 
-              {/* Three Category Columns for the Selected Year */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                {[
-                  { key: 'question_paper', title: '1. Question Papers', empty: `No ${selectedYear} question papers uploaded.` },
-                  { key: 'mark_scheme', title: '2. Mark Schemes', empty: `No ${selectedYear} mark schemes uploaded.` },
-                  { key: 'examiner_report', title: '3. Examiner Reports', empty: `No ${selectedYear} examiner reports uploaded.` },
-                ].map((col) => {
-                  const items = yearPapers.filter((d) => d.category === col.key);
-                  return (
+              {/* ACTIVE SECTION CONTENT */}
+              {ppSection === 'question_paper' && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {[
+                    {
+                      title: 'Paper 1 — Multiple Choice (MCQ)',
+                      empty: 'No Paper 1 question papers uploaded yet.',
+                      docs: ppQuestionPapers.filter((d) => isPaperOneDocument(d)),
+                    },
+                    {
+                      title: 'Paper 2 & Structured Essay Papers',
+                      empty: 'No Paper 2 / Essay question papers uploaded yet.',
+                      docs: ppQuestionPapers.filter((d) => !isPaperOneDocument(d)),
+                    },
+                  ].map((group) => (
                     <div
-                      key={col.key}
+                      key={group.title}
                       className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-3"
                     >
                       <div className="flex items-center justify-between border-b border-slate-200/65 dark:border-slate-800 pb-2.5">
-                        <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{col.title}</h4>
-                        <span className="font-mono text-xs text-slate-500 tabular-nums">{items.length}</span>
+                        <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{group.title}</h4>
+                        <span className="font-mono text-xs text-slate-500 tabular-nums">{group.docs.length}</span>
                       </div>
 
-                      {items.length === 0 ? (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">{col.empty}</p>
+                      {group.docs.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">{group.empty}</p>
                       ) : (
                         <div className="space-y-3">
-                          {items.map((doc) => {
-                            const paired = col.key === 'question_paper' ? findPairedDocs(doc) : null;
-                            const explicitLinkedQpId = doc.linked_paper_key?.startsWith('qp:')
-                              ? doc.linked_paper_key.slice(3)
-                              : '';
+                          {group.docs.map((doc) => {
+                            const paired = findPairedDocs(doc);
                             return (
                               <div
                                 key={doc.id}
-                                className="p-3 rounded-lg bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-2"
+                                className="p-3.5 rounded-xl bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-2"
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <button
@@ -942,70 +994,208 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
                                   {doc.paper_number && <span>{doc.paper_number}</span>}
                                   {doc.paper_number && <span aria-hidden="true">·</span>}
-                                  <span className="font-mono tabular-nums">{doc.page_count}p</span>
+                                  {doc.year && (
+                                    <>
+                                      <span className="font-mono">{doc.year}</span>
+                                      <span aria-hidden="true">·</span>
+                                    </>
+                                  )}
+                                  <span className="font-mono tabular-nums">
+                                    {doc.page_count > 0 ? `${doc.page_count}p` : 'Indexing…'}
+                                  </span>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-mono tabular-nums">{formatBytes(doc.file_size)}</span>
                                 </div>
 
-                                {col.key !== 'question_paper' && yearQuestionPapers.length > 0 && (
-                                  <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800">
-                                    <select
-                                      value={explicitLinkedQpId}
-                                      onChange={(e) => handleUpdateDocPair(doc.id, e.target.value)}
-                                      className="w-full px-2 py-1 text-[11px] rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                                <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
+                                  <div className="flex items-center gap-1.5 text-[11px]">
+                                    <Check className={`w-3 h-3 ${paired.ms ? 'text-teal-600' : 'text-slate-400'}`} />
+                                    <span className={paired.ms ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400'}>
+                                      {paired.ms ? `Paired MS: ${paired.ms.title}` : 'No paired Mark Scheme yet'}
+                                    </span>
+                                  </div>
+                                  {isPaperOneDocument(doc) ? (
+                                    <button
+                                      onClick={() => setActiveMcqPaper(doc)}
+                                      className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 transition-colors"
                                     >
-                                      <option value="">Pair with: Auto-match by filename</option>
-                                      {yearQuestionPapers.map((qp) => (
-                                        <option key={qp.id} value={qp.id}>
-                                          Paired to: {qp.title}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                )}
-
-                                {paired && (
-                                  <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
-                                    <div className="flex items-center gap-1.5 text-[11px]">
-                                      <Check className={`w-3 h-3 ${paired.ms ? 'text-teal-600' : 'text-slate-400'}`} />
-                                      <span className={paired.ms ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400'}>
-                                        {paired.ms ? `Paired MS: ${paired.ms.title}` : 'No paired Mark Scheme yet'}
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 text-[11px]">
-                                      <Check className={`w-3 h-3 ${paired.er ? 'text-teal-600' : 'text-slate-400'}`} />
-                                      <span className={paired.er ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400'}>
-                                        {paired.er ? `Linked ER: ${paired.er.title}` : 'No linked Examiner Report yet'}
-                                      </span>
-                                    </div>
-                                    {isPaperOneDocument(doc) ? (
-                                      <button
-                                        onClick={() => setActiveMcqPaper(doc)}
-                                        className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 transition-colors"
-                                      >
-                                        <ListChecks className="w-3 h-3" />
-                                        Practice MCQs
-                                      </button>
-                                    ) : (
-                                      <button
-                                        onClick={() => handlePracticeFromPaper(doc.id)}
-                                        className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 hover:opacity-90"
-                                      >
-                                        <PenTool className="w-3 h-3" />
-                                        Practise Essay from This Paper
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
+                                      <ListChecks className="w-3 h-3" />
+                                      Practice MCQs
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={() => handlePracticeFromPaper(doc.id)}
+                                      className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                                    >
+                                      <PenTool className="w-3 h-3" />
+                                      Practise Essay from This Paper
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}
                         </div>
                       )}
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )}
+
+              {(ppSection === 'mark_scheme' || ppSection === 'examiner_report' || ppSection === 'specimen') && (
+                <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-200/65 dark:border-slate-800 pb-2.5">
+                    <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      {ppSection === 'mark_scheme'
+                        ? 'Uploaded Marking Schemes'
+                        : ppSection === 'examiner_report'
+                        ? 'Uploaded Examiner Reports'
+                        : 'Uploaded Specimen Papers & Mark Schemes'}
+                    </h4>
+                    <span className="font-mono text-xs text-slate-500 tabular-nums">
+                      {(ppSection === 'mark_scheme'
+                        ? ppMarkSchemes
+                        : ppSection === 'examiner_report'
+                        ? ppExaminerReports
+                        : ppSpecimens
+                      ).length}{' '}
+                      files
+                    </span>
+                  </div>
+
+                  {(() => {
+                    const list =
+                      ppSection === 'mark_scheme'
+                        ? ppMarkSchemes
+                        : ppSection === 'examiner_report'
+                        ? ppExaminerReports
+                        : ppSpecimens;
+
+                    if (list.length === 0) {
+                      return (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 py-10 text-center">
+                          No{' '}
+                          {ppSection === 'mark_scheme'
+                            ? 'marking schemes'
+                            : ppSection === 'examiner_report'
+                            ? 'examiner reports'
+                            : 'specimen files'}{' '}
+                          uploaded yet.
+                        </p>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        {list.map((doc) => {
+                          const explicitLinkedQpId = doc.linked_paper_key?.startsWith('qp:')
+                            ? doc.linked_paper_key.slice(3)
+                            : '';
+                          const isSpecimenQp =
+                            ppSection === 'specimen' && !/mark/i.test(`${doc.session || ''} ${doc.title || ''}`);
+                          const paired = isSpecimenQp ? findPairedDocs(doc) : null;
+
+                          return (
+                            <div
+                              key={doc.id}
+                              className="p-3.5 rounded-xl bg-slate-100/75 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  onClick={() => onOpenDocument(doc)}
+                                  className="text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-400 break-all"
+                                >
+                                  {doc.title}
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteDoc(doc.id)}
+                                  disabled={Boolean(deletingIds[doc.id])}
+                                  aria-label="Delete document"
+                                  className="text-slate-400 hover:text-red-600 shrink-0 disabled:opacity-50"
+                                >
+                                  {deletingIds[doc.id] ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500" />
+                                  ) : (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                                {doc.paper_number && <span>{doc.paper_number}</span>}
+                                {doc.paper_number && <span aria-hidden="true">·</span>}
+                                {ppSection === 'specimen' && doc.session && (
+                                  <>
+                                    <span>{doc.session}</span>
+                                    <span aria-hidden="true">·</span>
+                                  </>
+                                )}
+                                {doc.year && (
+                                  <>
+                                    <span className="font-mono">{doc.year}</span>
+                                    <span aria-hidden="true">·</span>
+                                  </>
+                                )}
+                                <span className="font-mono tabular-nums">
+                                  {doc.page_count > 0 ? `${doc.page_count}p` : 'Indexing…'}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">{formatBytes(doc.file_size)}</span>
+                              </div>
+
+                              {(!isSpecimenQp || ppSection !== 'specimen') && allPairableQps.length > 0 && (
+                                <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800">
+                                  <select
+                                    value={explicitLinkedQpId}
+                                    onChange={(e) => handleUpdateDocPair(doc.id, e.target.value)}
+                                    className="w-full px-2 py-1 text-[11px] rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                                  >
+                                    <option value="">Pair with: Auto-match by filename</option>
+                                    {allPairableQps.map((qp) => (
+                                      <option key={qp.id} value={qp.id}>
+                                        Paired to: {qp.paper_number ? `${qp.paper_number} · ` : ''}
+                                        {qp.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              {isSpecimenQp && paired && (
+                                <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
+                                  <div className="flex items-center gap-1.5 text-[11px]">
+                                    <Check className={`w-3 h-3 ${paired.ms ? 'text-teal-600' : 'text-slate-400'}`} />
+                                    <span className={paired.ms ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400'}>
+                                      {paired.ms ? `Paired MS: ${paired.ms.title}` : 'No paired Specimen MS yet'}
+                                    </span>
+                                  </div>
+                                  {isPaperOneDocument(doc) ? (
+                                    <button
+                                      onClick={() => setActiveMcqPaper(doc)}
+                                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 transition-colors"
+                                    >
+                                      <ListChecks className="w-3 h-3" />
+                                      Practice Specimen MCQs
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={() => handlePracticeFromPaper(doc.id)}
+                                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                                    >
+                                      <PenTool className="w-3 h-3" />
+                                      Practise Specimen Essay
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           )}
 
@@ -1054,16 +1244,23 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
 
                 {extraMode === 'file' ? (
                   <label className="flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 text-center cursor-pointer hover:bg-slate-100/75 dark:hover:bg-slate-900/60 transition-colors">
-                    {isUploadingSection('extra') ? <Loader2 className="w-5 h-5 animate-spin text-teal-700 mb-2" /> : <Upload className="w-5 h-5 text-slate-400 mb-2" />}
+                    <Upload className="w-5 h-5 text-slate-400 mb-2" />
                     <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                      {isUploadingSection('extra') ? 'Uploading Resource…' : 'Upload Articles, Books or Publications'}
+                      Upload Articles, Books or Publications
                     </span>
                     <input
                       type="file"
                       multiple
                       accept=".pdf,.txt,.md"
-                      disabled={isUploadingSection('extra')}
-                      onChange={(e) => handleFileUpload(e.target.files, 'extra', { category: extraCategory }, e.currentTarget)}
+                      onChange={(e) =>
+                        handleFileUpload(
+                          e.target.files,
+                          'extra',
+                          { category: extraCategory },
+                          e.currentTarget,
+                          extraCategory
+                        )
+                      }
                       className="hidden"
                     />
                   </label>
@@ -1094,11 +1291,11 @@ export const SubjectWorkspaceView: React.FC<SubjectWorkspaceViewProps> = ({
                     />
                     <button
                       type="submit"
-                      disabled={isUploadingSection('extra')}
+                      disabled={uploadingUrl}
                       className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      {isUploadingSection('extra') ? 'Saving Link…' : 'Save Website Resource'}
+                      {uploadingUrl ? 'Saving Link…' : 'Save Website Resource'}
                     </button>
                   </form>
                 )}

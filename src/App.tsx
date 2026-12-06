@@ -18,11 +18,13 @@ import {
 } from 'lucide-react';
 import { DashboardSummary, StudyDocument, Subject } from './types';
 import { apiFetch } from './utils/api';
+import { onBackgroundUploadComplete } from './utils/uploadQueue';
 import { BackupModal } from './components/BackupModal';
 import { DocumentViewerModal } from './components/DocumentViewerModal';
 import { FocusStudioView, SidebarFocusWidget, useFocusTimer } from './components/FocusTimerWidget';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
+import { UploadQueueDock } from './components/UploadQueueDock';
 import { DashboardView, WorkspaceRoute } from './views/DashboardView';
 import { EnglishWritingView } from './views/EnglishWritingView';
 import { EssayStudioView } from './views/EssayStudioView';
@@ -73,6 +75,9 @@ export default function App() {
 
   useEffect(() => {
     loadDashboard();
+    return onBackgroundUploadComplete(() => {
+      loadDashboard();
+    });
   }, [loadDashboard]);
 
   // Keyboard shortcut Cmd/Ctrl+K for global search
@@ -501,6 +506,8 @@ export default function App() {
           setRoute({ view: 'dashboard' });
         }}
       />
+
+      <UploadQueueDock />
     </div>
   );
 }
