@@ -1477,6 +1477,14 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     formulaOrPrinciple?: string;
     primarySectionTitle?: string;
     primaryIntro?: string;
+    detailedSections?: {
+      numberLabel?: string;
+      heading?: string;
+      paragraphs?: string[];
+      verbatimQuotes?: { quote: string; source: string }[];
+      bulletPoints?: string[];
+      keyTerms?: { term: string; exactDefinition: string }[];
+    }[];
     classificationTable?: { headers?: string[]; rows?: string[][] };
     slopeOrNuanceCallout?: { title?: string; summary?: string; annotations?: string[] };
     trOrMechanismSection?: { title?: string; columns?: { heading?: string; bullets?: string[] }[] };
@@ -1529,6 +1537,15 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     s.primaryIntro || '',
     '',
   ];
+
+  for (const ds of s.detailedSections || []) {
+    lines.push(`## ${ds.numberLabel ? `${ds.numberLabel} ` : ''}${ds.heading || ''}`);
+    for (const p of ds.paragraphs || []) lines.push(p, '');
+    for (const kt of ds.keyTerms || []) lines.push(`- **${kt.term}:** ${kt.exactDefinition}`);
+    for (const vq of ds.verbatimQuotes || []) lines.push(`> "${vq.quote}" — *${vq.source}*`, '');
+    for (const bp of ds.bulletPoints || []) lines.push(`- ${bp}`);
+    lines.push('');
+  }
 
   if (s.classificationTable?.headers?.length && s.classificationTable?.rows?.length) {
     lines.push(`| ${s.classificationTable.headers.join(' | ')} |`);

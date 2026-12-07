@@ -2015,6 +2015,41 @@ const COMPILED_NOTE_SCHEMA = {
     formulaOrPrinciple: { type: Type.STRING },
     primarySectionTitle: { type: Type.STRING },
     primaryIntro: { type: Type.STRING },
+    detailedSections: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          numberLabel: { type: Type.STRING },
+          heading: { type: Type.STRING },
+          paragraphs: { type: Type.ARRAY, items: { type: Type.STRING } },
+          verbatimQuotes: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                quote: { type: Type.STRING },
+                source: { type: Type.STRING },
+              },
+              required: ['quote', 'source'],
+            },
+          },
+          bulletPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+          keyTerms: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                term: { type: Type.STRING },
+                exactDefinition: { type: Type.STRING },
+              },
+              required: ['term', 'exactDefinition'],
+            },
+          },
+        },
+        required: ['numberLabel', 'heading', 'paragraphs', 'bulletPoints'],
+      },
+    },
     classificationTable: {
       type: Type.OBJECT,
       properties: {
@@ -2162,6 +2197,7 @@ const COMPILED_NOTE_SCHEMA = {
     'formulaOrPrinciple',
     'primarySectionTitle',
     'primaryIntro',
+    'detailedSections',
     'classificationTable',
     'slopeOrNuanceCallout',
     'trOrMechanismSection',
@@ -2221,43 +2257,50 @@ export async function compileIllustratedNote(params: {
       | undefined;
     if (!doc) continue;
     await ensureDocPagesExtracted(doc.id, 150);
-    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 14000) || getDocumentText(doc.id, 14000);
+    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 18000) || getDocumentText(doc.id, 18000);
     if (text.length >= 150) {
       docContexts.push(
         `[Source Document: "${doc.title}" | Section: ${doc.section} | Category: ${doc.category}${doc.year ? ` | ${doc.year} ${doc.session || ''}` : ''}]\n${text}`
       );
     } else {
-      const built = await buildDocumentPart(doc.id, 12000);
+      const built = await buildDocumentPart(doc.id, 14000);
       docContexts.push(built.textPart);
       if (built.pdfInlinePart) pdfParts.push(built.pdfInlinePart);
     }
   }
 
-  const prompt = `You are a Cambridge International AS Level textbook author compiling crystal-clear, exam-winning illustrated revision notes for ${params.subjectName} (${params.subjectCode}).
-Do NOT generate image prompts or external URLs—every diagram is rendered declaratively using text, tables, and structured SVG diagram specs!
+  const prompt = `You are assembling an exhaustive, textbook-exact Cambridge International AS Level revision study sheet for ${params.subjectName} (${params.subjectCode}) onto an A4 printable document.
 
-Topic / Compilation Request:
+Topic / Request:
 "${params.topicPrompt}"
 
 Requested Template ID: "${params.templateId}" (must be set verbatim as templateId in output).
 
-${syllabusTopics.length > 0 ? `Subject Syllabus Topics:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}: ${t.description}`).join('\n')}\n` : ''}
-${docContexts.length > 0 ? `Student's Uploaded Cambridge Textbooks, Marking Schemes, Examiner Reports, Specimen Papers & Extra Resources (e.g. Economist — prioritise exact definitions, marking-scheme phrasing, examiner insights, and real-world essay evidence from these):\n${docContexts.join('\n\n')}\n` : ''}
+${syllabusTopics.length > 0 ? `Official Syllabus Context:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}: ${t.description}`).join('\n')}\n` : ''}
+${docContexts.length > 0 ? `Student's Uploaded Cambridge Textbooks, Syllabus, Marking Schemes, Examiner Reports & Additional Resources (e.g., The Economist):\n${docContexts.join('\n\n')}\n` : ''}
 
-Compile rich, accurate, textbook-grade Cambridge AS Level notes matching every section of the schema:
-1. Core Syllabus Definition & Formula/Principle (accurate British academic English, drawn from uploaded Cambridge textbook/syllabus wording).
-2. Primary Understanding + Classification Table (3 crisp columns × 4–5 rows).
-3. Slope / Nuance Callout with a declarative diagram spec ("kind" must be one of: "demand_elasticity", "tr_curve", "comparison_bars", "cycle_flow", "balance_scale", "concept_tree"; include meaningful points with numeric values 10–95 and clear labels!).
-4. Analytical Mechanism / 3-Column Comparison ("trend" on each column: "up", "flat", or "down") with 2–3 crisp bullets each + optional diagram.
-5. Determinants / Core Factors (3–4 structured items with optional contrastPair like "Close Substitutes vs Broad Market").
-6. Real-World Example / Historical Case Study with concrete empirical numbers ("keyFigures" e.g. 2–3 label/value pairs) + impact bullets + optional comparison_bars diagram.
-7. Scholar's / Thinker's Lens (foundational theorist, classical jurist, or logician with authentic principle and why it matters in AS exams).
-8. Official Cambridge Mark Scheme & Principal Examiner Notes (mark-scheme indicative table + 3 things strong candidates do well + 3 common candidate pitfalls).
-9. Pinned Sticky Notes ("stickyNotes" — generate 4 to 6 high-yield sticky notes attached across sections using anchorSection values "definition", "primary", "mechanism", "determinants", "case_study", "examiner"):
-   - Include at least one "topical_question" or "specimen_question" sticky note (with year e.g. "2026" or "Specimen", question stem, and key marking scheme answer points).
-   - Include at least one "examiner_report" sticky note highlighting critical mistakes and A-grade phrasing from Cambridge Examiner Reports.
-   - Include at least one "economist_insight" sticky note offering sharp empirical data, real-world Economist-style essay arguments, or evaluation angles for 8/12/20-mark essays.
-   - Include at least one "mark_scheme" sticky note summarizing exact mark-awarding triggers.`;
+CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
+1. DO NOT simplify, dumb down, or summarize away technical detail. Preserve full Cambridge AS Level depth, exact definitions, chains of economic/philosophical/logical reasoning, mathematical formulas, assumptions, edge cases, and caveats so the student misses NOTHING!
+2. DIRECTLY QUOTE THE TEXTBOOK & ADDITIONAL RESOURCES: Combine the uploaded Cambridge textbook(s), official mark schemes, examiner reports, and extra resources (like The Economist) topic-wise into a rich, structured cocktail.
+3. "detailedSections" (REQUIRED — produce 5 to 8 thorough, numbered academic sections e.g. "1.", "2.", "3.", ...):
+   - Every section must contain multiple detailed prose paragraphs preserving all nuance from the textbook & extra articles.
+   - Include "verbatimQuotes" with exact verbatim passages/definitions copied directly from the uploaded Textbook, Syllabus, Mark Scheme, or Economist/extra articles (with clear "source" label!).
+   - Include "keyTerms" with exact textbook/syllabus definitions (word-for-word where present in sources).
+   - Include thorough "bulletPoints" detailing steps, conditions, mathematical links, and exceptions.
+4. Also complete every structured block:
+   - Core Syllabus Definition & Formula/Principle (exact textbook/syllabus wording).
+   - Classification Table (3 crisp columns × 4–5 detailed rows).
+   - Slope / Nuance Callout with a declarative SVG diagram spec ("kind" must be one of: "demand_elasticity", "tr_curve", "comparison_bars", "cycle_flow", "balance_scale", "concept_tree").
+   - Analytical Mechanism / 3-Column Comparison ("trend": "up" | "flat" | "down") + optional diagram.
+   - Determinants / Core Factors (4 detailed items with contrastPair).
+   - Real-World Case Study / Economist Essay Evidence with exact empirical numbers ("keyFigures") + impactBullets.
+   - Scholar's Lens (authentic foundational theorist/principle).
+   - Official Cambridge Mark Scheme & Principal Examiner Notes (exact mark-scheme wording + 3 strong candidate practices + 3 examiner-report pitfalls).
+5. Pinned Sticky Notes ("stickyNotes" — 4 to 6 sticky notes attached across anchorSections "definition", "primary", "mechanism", "determinants", "case_study", "examiner"):
+   - At least one verbatim "topical_question" or "specimen_question" (with year e.g. "2026" or "Specimen").
+   - At least one "examiner_report" sticky note quoting critical warnings from Cambridge Examiner Reports.
+   - At least one "economist_insight" sticky note with empirical facts/arguments from uploaded extra resources for 8/12/20-mark essays.
+   - At least one "mark_scheme" sticky note quoting exact mark-scheme indicative wording.`;
 
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -2283,18 +2326,19 @@ export async function editCompiledIllustratedNote(params: {
   instruction: string;
 }) {
   const ai = getClient();
-  const prompt = `You are editing a student's compiled Cambridge International AS Level illustrated notes and/or switching its visual template based on their exact request.
+  const prompt = `You are editing a student's compiled Cambridge International AS Level Concept Notes A4 sheet and/or switching its visual template based on their exact request.
 
-Current Compiled Note JSON (contains full textbook notes, stickyNotes, and templateId):
-${JSON.stringify(params.currentNote, null, 2).slice(0, 28000)}
+Current Compiled Note JSON (contains full textbook notes, detailedSections, stickyNotes, and templateId):
+${JSON.stringify(params.currentNote, null, 2).slice(0, 32000)}
 
 Student's Edit Instruction:
 "${params.instruction}"
 
 Rules:
-- Apply ONLY what the student asked to change (whether editing wording, stickyNotes, replacing examples, expanding mark-scheme evaluation, adding/refining table rows or pitfalls, or changing "templateId" among "textbook_spread", "concept_atlas", "exam_blueprint", "cornell_dossier").
+- Apply ONLY what the student asked to change (never oversimplify or strip away textbook detail, verbatimQuotes, or stickyNotes).
+- Valid templateId values: "textbook_spread", "concept_atlas", "exam_blueprint", "cornell_dossier".
 - Preserve all untouched sections and stickyNotes accurately.
-- Return a brief conversational confirmation in "assistantReply" explaining what text or template updates were made, alongside the complete updated "updatedNote" object.`;
+- Return a brief conversational confirmation in "assistantReply" alongside the complete updated "updatedNote" object.`;
 
   const response = await callWithRetry((model) =>
     ai.models.generateContent({
@@ -2323,14 +2367,19 @@ Rules:
   };
 
   if (parsed.updatedNote) {
-    if (params.currentNote.paperStyle && !parsed.updatedNote.paperStyle) {
-      parsed.updatedNote.paperStyle = params.currentNote.paperStyle;
-    }
-    if (typeof params.currentNote.splitFlipped === 'boolean' && typeof parsed.updatedNote.splitFlipped !== 'boolean') {
-      parsed.updatedNote.splitFlipped = params.currentNote.splitFlipped;
-    }
-    if (typeof params.currentNote.marginScratchpad === 'string' && !parsed.updatedNote.marginScratchpad) {
-      parsed.updatedNote.marginScratchpad = params.currentNote.marginScratchpad;
+    const layoutKeys = [
+      'paperStyle',
+      'splitFlipped',
+      'splitRatio',
+      'paperOrientation',
+      'accentColor',
+      'stickyColor',
+      'marginScratchpad',
+    ];
+    for (const k of layoutKeys) {
+      if (params.currentNote[k] !== undefined && parsed.updatedNote[k] === undefined) {
+        parsed.updatedNote[k] = params.currentNote[k];
+      }
     }
   }
 
@@ -2970,13 +3019,13 @@ export async function compileTopicalQuestionPack(params: {
     if (!doc) continue;
 
     await ensureDocPagesExtracted(doc.id, 300);
-    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 32000);
+    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 42000);
     if (text.length >= 150) {
       docContexts.push(
         `[Uploaded ${doc.category.toUpperCase()} · "${doc.title}"${doc.paper_number ? ` · ${doc.paper_number}` : ''}${doc.year ? ` · ${doc.year}` : ''}${doc.session ? ` · ${doc.session}` : ''}]\n${text}`
       );
     } else {
-      const built = await buildDocumentPart(doc.id, 24000, { compactPaper: true });
+      const built = await buildDocumentPart(doc.id, 28000, { compactPaper: true });
       docContexts.push(built.textPart);
       if (built.pdfInlinePart) pdfParts.push(built.pdfInlinePart);
     }
@@ -2986,7 +3035,7 @@ export async function compileTopicalQuestionPack(params: {
     .prepare('SELECT topic_code, title FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
     .all(params.subjectId) as { topic_code: string; title: string }[];
 
-  const prompt = `You are building a Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Topical Question Paper + Sticky-Note Mark Scheme study sheet.
+  const prompt = `You are extracting EXACT VERBATIM Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Topical Questions and Official Marking Schemes onto an A4 printable study sheet.
 
 Topic Requested:
 "${params.topicPrompt}"
@@ -2996,18 +3045,20 @@ Template ID (return verbatim): "${params.templateId}"
 ${syllabusTopics.length > 0 ? `Official Syllabus Context:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}`).join('\n')}\n` : ''}
 ${docContexts.length > 0 ? `Student's Uploaded Past Year Question Papers, Mark Schemes, and Specimen Files:\n${docContexts.join('\n\n')}\n` : ''}
 
-CRITICAL REQUIREMENTS:
-1. STRICT YEAR PRIORITY SEQUENCE (MOST IMPORTANT):
-   Organize extracted topical questions strictly in reverse chronological order across the 7-year window:
-   2026 FIRST → 2025 → 2024 → 2023 → 2022 → 2021 → 2020 AT LAST (plus Specimen after 2020 if present in the uploaded files).
-   Scan ALL years present in the uploaded combined or individual documents so recent years (2026, 2025, 2024...) appear at the very top and 2020 appears last!
-2. EXACT YEAR LABELING:
+CRITICAL VERBATIM & SEQUENCE RULES:
+1. STRICT 100% VERBATIM QUESTION REPRODUCTION (ZERO CHANGES):
+   - Copy EVERY question word-for-word, symbol-for-symbol, and number-for-number EXACTLY as printed in the uploaded Question Paper or Specimen Paper!
+   - Include ALL sub-parts (a), (b), (c), ALL numerical tables/data stimuli, and ALL MCQ options A, B, C, D verbatim. NEVER paraphrase, simplify, or shorten any question!
+2. STRICT 100% VERBATIM MARKING SCHEME REPRODUCTION (ZERO CHANGES):
+   - Inside "stickyNoteMarkScheme", copy the EXACT verbatim wording, bullet points, acceptable/rejected notes, AO indicative content, and answer key directly from the uploaded Official Marking Scheme for that exact paper & year!
+   - Do NOT invent simplified bullet summaries when the actual Mark Scheme text is present in the uploaded PDFs.
+3. STRICT YEAR PRIORITY SEQUENCE:
+   Organize questions strictly newest-first:
+   2026 FIRST → 2025 → 2024 → 2023 → 2022 → 2021 → 2020 AT LAST (plus Specimen after 2020 if present).
+4. EXACT YEAR LABELING:
    - Every item's "year" field MUST be just the clean year token: "2026", "2025", "2024", "2023", "2022", "2021", "2020", or "Specimen".
-   - Every item's "stickyNoteMarkScheme.yearLabel" MUST also state the exact year explicitly, e.g. "2026 Mark Scheme", "2025 Mark Scheme", ..., "2020 Mark Scheme", or "Specimen Mark Scheme".
-3. QUESTION EXTRACTION & STICKY-NOTE MARK SCHEME PAIRING:
-   - Include authentic questions on "${params.topicPrompt}" from the uploaded PDFs (both Question Paper wording/MCQ choices A–D or structured essay/short parts, and exact paperVariant & questionNumber).
-   - For the adjacent Sticky Note Mark Scheme ("stickyNoteMarkScheme"), write crisp, high-yield marking points directly matching that question & year from the uploaded Mark Schemes (or Cambridge marking standard if a specific year's MS is missing), plus "correctAnswer" (e.g. "Option B" for MCQs or core thesis/answer) and a short "examinerTip".
-4. Aim for 7–14 rich, well-matched topical questions covering as many years from 2026 down to 2020 as appear in the sources.`;
+   - Every item's "stickyNoteMarkScheme.yearLabel" MUST state the exact year explicitly, e.g. "2026 Mark Scheme".
+5. Extract as many matching verbatim questions across 2026 down to 2020 as appear in the sources (aim 7–16 items).`;
 
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -3019,7 +3070,7 @@ CRITICAL REQUIREMENTS:
       model,
       contents: { parts: contents },
       config: {
-        ...thinkingConfigFor(model, 'low'),
+        ...thinkingConfigFor(model, 'default'),
         responseMimeType: 'application/json',
         responseSchema: COMPILED_TOPICAL_PACK_SCHEMA,
       },
@@ -3038,13 +3089,14 @@ export async function editTopicalQuestionPack(params: {
   const prompt = `You are updating a student's Cambridge International AS Level Topical Question Paper & Sticky-Note Mark Scheme pack.
 
 Current Topical Pack JSON:
-${JSON.stringify(params.currentPack, null, 2).slice(0, 32000)}
+${JSON.stringify(params.currentPack, null, 2).slice(0, 34000)}
 
 Student's Instruction:
 "${params.instruction}"
 
 Rules:
-- Apply ONLY what the student requested (editing question text, expanding sticky-note marking points, filtering/adding years, or changing "templateId" among "prism_studio", "citrus_botanical", "royal_editorial", "coral_pop", "emerald_atelier", "sunset_canvas").
+- Apply ONLY what the student requested while preserving exact verbatim Question Paper wording and exact verbatim Mark Scheme points on untouched items.
+- Valid templateId values: "prism_studio", "citrus_botanical", "royal_editorial", "coral_pop", "emerald_atelier", "sunset_canvas".
 - Always maintain the strict 2026 → 2025 → 2024 → 2023 → 2022 → 2021 → 2020 ordering and explicit year numbers on every question and sticky-note mark scheme.
 - Return a brief "assistantReply" summarizing your update and the complete "updatedPack".`;
 
@@ -3072,6 +3124,13 @@ Rules:
     updatedPack: params.currentPack,
   }) as { assistantReply: string; updatedPack: Record<string, unknown> };
 
+  const preservedPrefs: Record<string, unknown> = {};
+  for (const k of ['paperStyle', 'splitFlipped', 'splitRatio', 'accentColor', 'stickyColor', 'marginScratchpad']) {
+    if (params.currentPack[k] !== undefined) {
+      preservedPrefs[k] = params.currentPack[k];
+    }
+  }
+
   return {
     assistantReply: parsed.assistantReply || 'Updated topical pack.',
     updatedPack: {
@@ -3079,13 +3138,7 @@ Rules:
         parsed.updatedPack || params.currentPack,
         String(params.currentPack.templateId || 'prism_studio')
       ),
-      ...(params.currentPack.paperStyle ? { paperStyle: params.currentPack.paperStyle } : {}),
-      ...(typeof params.currentPack.splitFlipped === 'boolean'
-        ? { splitFlipped: params.currentPack.splitFlipped }
-        : {}),
-      ...(typeof params.currentPack.marginScratchpad === 'string'
-        ? { marginScratchpad: params.currentPack.marginScratchpad }
-        : {}),
+      ...preservedPrefs,
     },
   };
 }

@@ -445,6 +445,26 @@ export interface NoteDiagramSpec {
 
 export type NotebookPaperStyle = 'lined' | 'graph' | 'dotted' | 'blank';
 
+export type PaperOrientation = 'portrait' | 'landscape';
+
+export type PaperAccentColor =
+  | 'ink'
+  | 'oxford'
+  | 'teal'
+  | 'indigo'
+  | 'emerald'
+  | 'burgundy'
+  | 'amber';
+
+export type StickyTone =
+  | 'slate'
+  | 'butter'
+  | 'mint'
+  | 'marigold'
+  | 'aqua'
+  | 'apricot'
+  | 'rose';
+
 export type NoteStickyKind =
   | 'topical_question'
   | 'specimen_question'
@@ -463,6 +483,15 @@ export interface NoteStickyItem {
   anchorSection?: 'definition' | 'primary' | 'mechanism' | 'determinants' | 'case_study' | 'examiner';
 }
 
+export interface NoteDetailSection {
+  numberLabel: string;
+  heading: string;
+  paragraphs: string[];
+  verbatimQuotes?: { quote: string; source: string }[];
+  bulletPoints: string[];
+  keyTerms?: { term: string; exactDefinition: string }[];
+}
+
 export interface CompiledNoteSpec {
   templateId: IllustratedTemplateId;
   chapterBadge: string;
@@ -474,6 +503,7 @@ export interface CompiledNoteSpec {
   formulaOrPrinciple: string;
   primarySectionTitle: string;
   primaryIntro: string;
+  detailedSections?: NoteDetailSection[];
   classificationTable: {
     headers: string[];
     rows: string[][];
@@ -527,6 +557,10 @@ export interface CompiledNoteSpec {
   stickyNotes?: NoteStickyItem[];
   paperStyle?: NotebookPaperStyle;
   splitFlipped?: boolean;
+  splitRatio?: number;
+  paperOrientation?: PaperOrientation;
+  accentColor?: PaperAccentColor;
+  stickyColor?: StickyTone;
   marginScratchpad?: string;
 }
 
@@ -567,6 +601,9 @@ export interface CompiledTopicalPack {
   questions: TopicalQuestionItem[];
   paperStyle?: NotebookPaperStyle;
   splitFlipped?: boolean;
+  splitRatio?: number;
+  accentColor?: PaperAccentColor;
+  stickyColor?: StickyTone;
   marginScratchpad?: string;
 }
 

@@ -4,6 +4,7 @@ import {
   Check,
   Columns,
   Edit3,
+  FileText,
   FolderOpen,
   LayoutTemplate,
   Loader2,
@@ -21,9 +22,13 @@ import {
   CompiledTopicalPack,
   IllustratedTemplateId,
   NoteCategory,
+  NoteDetailSection,
+  NoteStickyItem,
+  NoteStickyKind,
   StudyDocument,
   StudyNote,
   Subject,
+  TopicalQuestionItem,
   TopicalTemplateId,
 } from '../types';
 import { apiFetch, formatDateShort } from '../utils/api';
@@ -109,8 +114,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [compiling, setCompiling] = useState(false);
 
-  // Split vs Full preview + Text vs Template inspector
-  const [previewLayout, setPreviewLayout] = useState<'split' | 'full'>('split');
+  // Split vs Full A4 preview + Text vs Template inspector
+  const [previewLayout, setPreviewLayout] = useState<'split' | 'full'>('full');
   const [inspectorTab, setInspectorTab] = useState<'text' | 'template'>('text');
 
   // Edit conversation
@@ -338,6 +343,154 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setCompiledTopicalPack((prev) => (prev ? { ...prev, templateId: nextTemplateId } : prev));
   };
 
+  const handleOpenBlankA4Sheet = () => {
+    const subj = subjects.find((s) => s.id === compileSubjectId) || subjects[0];
+    const cleanTitle = topicPrompt.trim() || `${subj?.name || 'Cambridge AS'} — Topic Notes`;
+    setCompilerError('');
+    setSavedNotice(null);
+    setEditingNoteId(null);
+    setSaveSubjectId(compileSubjectId);
+
+    if (compilerFlavor === 'topical') {
+      const blankPack: CompiledTopicalPack = {
+        kind: 'topical_pack',
+        templateId: topicalTemplateId,
+        title: cleanTitle,
+        topicFocus: cleanTitle,
+        subjectName: subj?.name || 'Economics',
+        subjectCode: subj?.code || '9708',
+        yearCoverage: '2026 → 2020 + Specimen (Verbatim)',
+        overviewSummary: 'Verbatim past-paper questions paired with sticky-note marking schemes.',
+        paperStyle: 'lined',
+        splitFlipped: false,
+        splitRatio: 60,
+        accentColor: 'ink',
+        stickyColor: 'butter',
+        marginScratchpad: '',
+        questions: [
+          {
+            id: `q-${Date.now()}`,
+            year: '2026',
+            session: 'May/June',
+            paperVariant: `${subj?.code || '9708'}/12`,
+            questionNumber: 'Q1',
+            topicTag: cleanTitle,
+            marks: '1',
+            questionText: 'Paste exact verbatim question stem from Question Paper here…',
+            stickyNoteMarkScheme: {
+              yearLabel: '2026 Mark Scheme',
+              correctAnswer: 'Exact answer / mark scheme key',
+              markingPoints: [
+                'Paste verbatim marking point 1 from Cambridge Mark Scheme',
+                'Paste verbatim marking point 2 / evaluation trigger',
+              ],
+              examinerTip: 'Optional Principal Examiner report note',
+            },
+          },
+        ],
+      };
+      setCompiledTopicalPack(blankPack);
+      setCompiledSpec(null);
+    } else {
+      const blankNote: CompiledNoteSpec = {
+        templateId,
+        chapterBadge: 'Topic Sheet',
+        title: cleanTitle,
+        subjectName: subj?.name || 'Economics',
+        subjectCode: subj?.code || '9708',
+        paperStyle: 'lined',
+        splitFlipped: false,
+        splitRatio: 60,
+        paperOrientation: 'portrait',
+        accentColor: 'ink',
+        stickyColor: 'butter',
+        marginScratchpad: '',
+        coreDefinitionTitle: 'Core Syllabus Definition',
+        coreDefinition: 'Paste exact Cambridge syllabus or textbook definition here…',
+        formulaOrPrinciple: '',
+        primarySectionTitle: 'Textbook Synthesis',
+        primaryIntro: '',
+        detailedSections: [
+          {
+            numberLabel: '1.',
+            heading: 'Cambridge Textbook & Resource Synthesis',
+            paragraphs: [
+              'Paste exact paragraphs from your Cambridge textbook, marking schemes, and additional resources here…',
+            ],
+            verbatimQuotes: [
+              {
+                quote: 'Paste exact verbatim quote or syllabus criterion here…',
+                source: 'Cambridge Coursebook / Mark Scheme',
+              },
+            ],
+            bulletPoints: [],
+          },
+        ],
+        classificationTable: { headers: [], rows: [] },
+        slopeOrNuanceCallout: {
+          title: 'Key Mechanisms & Analysis',
+          summary: 'Add core analytical mechanisms or evaluation nuances below.',
+          diagram: {
+            kind: 'concept_tree',
+            title: cleanTitle,
+            caption: 'Concept breakdown',
+            points: [],
+          },
+          annotations: [],
+        },
+        trOrMechanismSection: {
+          title: 'Mechanism & Evaluation',
+          columns: [],
+        },
+        determinantsSection: {
+          title: 'Determinants & Factors',
+          items: [],
+        },
+        realWorldCaseStudy: {
+          title: 'Additional Resource / Real-World Case Study',
+          subtitle: 'The Economist / Empirical Evidence',
+          narrative: 'Paste case study details and statistics for 8/12/20-mark essays here…',
+          keyFigures: [],
+          impactBullets: [],
+        },
+        scholarsLens: {
+          title: 'Key Evaluation Principle',
+          quoteOrPrinciple: 'Ceteris paribus evaluation across short-run and long-run elasticity.',
+          whyItMatters: 'Use this box for core analytical evaluation.',
+        },
+        examinerNotesSection: {
+          title: 'Cambridge Mark Scheme & Examiner Report',
+          markSchemeTable: [],
+          strongCandidatesDoWell: [],
+          commonCandidatePitfalls: [],
+        },
+        stickyNotes: [
+          {
+            id: `sn-${Date.now()}`,
+            kind: 'topical_question',
+            year: '2026',
+            title: '2026 Topical / Examiner Note',
+            sourceLabel: 'Past Paper / Examiner Report',
+            content: 'Paste topical question, specimen prompt, or Economist essay detail on this sticky note…',
+            points: [],
+            anchorSection: 'primary',
+          },
+        ],
+      };
+      setCompiledSpec(blankNote);
+      setCompiledTopicalPack(null);
+    }
+
+    setPreviewLayout('split');
+    setInspectorTab('text');
+    setEditLog([
+      {
+        role: 'assistant',
+        text: 'Opened a blank 60% / 40% A4 paper sheet (Zero AI). Paste your textbook, question paper, or marking scheme text on the left and switch templates, orientation, or colors freely.',
+      },
+    ]);
+  };
+
   const handleSaveToSubjectFolder = async () => {
     if (!activeCompiledPayload || savingToFolder) return;
     setSavingToFolder(true);
@@ -470,13 +623,13 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* Header + Mode Switcher */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+      <div className="print:hidden flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800">
         <div>
           <h1 className="text-3xl font-semibold font-display text-slate-800 dark:text-slate-100">
-            AI Notes Compiler & Archive
+            A4 Study Paper &amp; Notes Studio
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Compile textbook-grade notes onto illustrative SVG templates, inspect and refine text & layout together, and save straight into any subject folder.
+            Printable A4 paper templates with customizable 60% / 40% lined, graph, dotted, or blank margin sheets, torn sticky notes, and verbatim Cambridge content.
           </p>
         </div>
 
@@ -491,8 +644,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              AI Notes Compiler
+              <FileText className="w-3.5 h-3.5" />
+              A4 Sheet Builder
             </button>
             <button
               type="button"
@@ -521,8 +674,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
       {workspaceMode === 'compiler' ? (
         <div className="space-y-6">
-          {/* Step 1: Compilation Bar + Flavor Switcher */}
-          <section className="bg-[#F9FBFD]/95 dark:bg-[#101722]/95 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-5 space-y-4">
+          {/* Step 1: Sheet Setup Bar + Flavor Switcher */}
+          <section className="print:hidden bg-[#F9FBFD]/95 dark:bg-[#101722]/95 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
               <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                 <button
@@ -534,7 +687,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
-                  Topical Q&amp;A Pack (2026 → 2020 + Sticky Notes)
+                  Topical Q&amp;A (A4 Portrait Only)
                 </button>
                 <button
                   type="button"
@@ -545,17 +698,17 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
-                  Illustrated Concept Notes
+                  Concept Notes (A4 Portrait / Landscape)
                 </button>
               </div>
               <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {compilerFlavor === 'topical'
-                  ? 'Prioritised sequence: 2026 → 2025 → 2024 → 2023 → 2022 → 2021 → 2020'
-                  : 'Textbook spreads with SVG charts & Cambridge Mark Scheme'}
+                  ? 'Strict Verbatim · Sequence: 2026 → 2020 + Specimen · A4 Portrait only'
+                  : 'Verbatim Textbook + Mark Scheme + Economist cocktail · 60% / 40% A4 Sheet'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
               <div className="lg:col-span-3 space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                   Target AS Subject
@@ -573,11 +726,11 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                 </select>
               </div>
 
-              <div className="lg:col-span-6 space-y-1.5">
+              <div className="lg:col-span-5 space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                   {compilerFlavor === 'topical'
-                    ? 'Topic for 2026–2020 Question Paper & Sticky-Note Mark Scheme Pack'
-                    : 'Chapter, Topic, or Compilation Instructions'}
+                    ? 'Topic Name (Extract Verbatim 2026–2020 Q&A or Open Blank A4 Sheet)'
+                    : 'Topic Name (Extract Verbatim Textbook Cocktail or Open Blank A4 Sheet)'}
                 </label>
                 <input
                   type="text"
@@ -591,30 +744,34 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   }}
                   placeholder={
                     compilerFlavor === 'topical'
-                      ? 'e.g. Price Elasticity of Demand (PED) — extract 2026 first down to 2020'
-                      : 'e.g. Chapter 2.4: Price Elasticity of Demand (PED) with Mexico Sugar Tax & 9708 Mark Scheme'
+                      ? 'e.g. Price Elasticity of Demand (PED) — 2026 down to 2020'
+                      : 'e.g. Chapter 2.4: Price Elasticity of Demand (PED)'
                   }
                   className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                 />
               </div>
 
-              <div className="lg:col-span-3">
+              <div className="lg:col-span-4 flex flex-wrap sm:flex-nowrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenBlankA4Sheet}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Blank A4 Paper (No AI)
+                </button>
                 <button
                   type="button"
                   onClick={() => handleCompile()}
                   disabled={compiling || !topicPrompt.trim()}
-                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-xl disabled:opacity-50 transition-colors whitespace-nowrap ${
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-medium rounded-xl disabled:opacity-50 transition-colors whitespace-nowrap ${
                     compilerFlavor === 'topical'
                       ? 'bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400'
                       : 'bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400'
                   }`}
                 >
-                  {compiling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  {compiling
-                    ? 'Compiling…'
-                    : compilerFlavor === 'topical'
-                    ? 'Compile Topical Pack (2026–2020)'
-                    : 'Compile Notes & Template'}
+                  {compiling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {compiling ? 'Extracting…' : 'Assemble onto A4 Paper'}
                 </button>
               </div>
             </div>
@@ -622,7 +779,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             {/* Topic starters */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Try compiling:</span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Topic starters:</span>
                 {suggestions.map((sug) => (
                   <button
                     key={sug}
@@ -643,10 +800,10 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   {compilerFlavor === 'topical'
                     ? `Select Question Papers, Marking Schemes & Specimen files from ${
                         subjects.find((s) => s.id === compileSubjectId)?.name
-                      } (up to 6 — leaves empty to auto-include uploaded past papers)`
-                    : `Optional: Ground compilation in uploaded resources from ${
+                      } (up to 6 — leave empty to auto-include uploaded past papers)`
+                    : `Select Textbooks, Syllabus, Marking Schemes & Extra Resources (e.g. Economist) from ${
                         subjects.find((s) => s.id === compileSubjectId)?.name
-                      } (select up to 6)`}
+                      } (up to 6)`}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {subjectDocs.slice(0, 16).map((doc) => {
@@ -681,11 +838,14 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
             {/* Template Row */}
             <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <LayoutTemplate className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                {compilerFlavor === 'topical'
-                  ? 'Choose 1 of 6 Colorful Topical Question Paper & Sticky-Note Templates'
-                  : 'Illustrative Template (pure text, tables & SVG charts — zero raster image generation)'}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  <LayoutTemplate className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                  {compilerFlavor === 'topical'
+                    ? 'Choose 1 of 6 Distinct Topical Q&A Layouts (A4 Portrait Only)'
+                    : 'Choose 1 of 4 Distinct Concept Note Layouts (A4 Portrait or Landscape)'}
+                </span>
+                <span>Ink &amp; Sticky Note colors are customizable inside every template</span>
               </div>
 
               {compilerFlavor === 'topical' ? (
@@ -703,10 +863,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                             : 'border-slate-200/80 dark:border-slate-800 bg-slate-100/50 dark:bg-[#141D2B] text-slate-600 dark:text-slate-300 hover:border-indigo-500/35'
                         }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <span className={`w-4 h-4 rounded-full bg-gradient-to-br shrink-0 ${tpl.swatch}`} />
-                          <span className="text-xs font-semibold">{tpl.name}</span>
-                        </div>
+                        <div className="text-xs font-semibold">{tpl.name}</div>
                         <p className="text-[11px] opacity-80 leading-snug mt-1">{tpl.subtitle}</p>
                       </button>
                     );
@@ -763,7 +920,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
           {activeCompiledPayload && (
             <div className="space-y-4">
               {/* Preview Toolbar + Save to Subject Folder */}
-              <div className="bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div className="print:hidden bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -775,7 +932,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     }`}
                   >
                     <Columns className="w-3.5 h-3.5" />
-                    Text + Template + Preview
+                    Edit Text &amp; A4 Paper
                   </button>
                   <button
                     type="button"
@@ -787,7 +944,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     }`}
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
-                    Full Preview Together
+                    Full A4 Paper View
                   </button>
                 </div>
 
@@ -830,9 +987,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                {/* LEFT PANE: Text Content + Template Details + AI Edit Chat */}
+                {/* LEFT PANE: Text Content + Template Details + Optional AI Edit Chat */}
                 {previewLayout === 'split' && (
-                  <div className="xl:col-span-5 bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl overflow-hidden flex flex-col">
+                  <div className="print:hidden xl:col-span-5 bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl overflow-hidden flex flex-col">
                     <div className="px-4 py-3 border-b border-slate-200/75 dark:border-slate-800 flex items-center justify-between">
                       <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900">
                         <button
@@ -844,7 +1001,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          Compiled Text
+                          Verbatim Text &amp; Stickies
                         </button>
                         <button
                           type="button"
@@ -855,15 +1012,15 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          Template
+                          Layout Template
                         </button>
                       </div>
                       <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                        Live Synced
+                        Live A4 Sync
                       </span>
                     </div>
 
-                    <div className="p-4 space-y-4 max-h-[540px] overflow-y-auto text-xs">
+                    <div className="p-4 space-y-4 max-h-[600px] overflow-y-auto text-xs">
                       {inspectorTab === 'text' ? (
                         compilerFlavor === 'topical' && compiledTopicalPack ? (
                           <div className="space-y-4">
@@ -885,7 +1042,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                 Overview Summary
                               </label>
                               <textarea
-                                rows={3}
+                                rows={2}
                                 value={compiledTopicalPack.overviewSummary}
                                 onChange={(e) =>
                                   setCompiledTopicalPack({ ...compiledTopicalPack, overviewSummary: e.target.value })
@@ -893,28 +1050,150 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 leading-relaxed"
                               />
                             </div>
-                            <div className="space-y-2">
-                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Questions &amp; Sticky Notes ({compiledTopicalPack.questions.length})
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                  Questions &amp; Sticky Mark Schemes ({compiledTopicalPack.questions.length})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextQ: TopicalQuestionItem = {
+                                      id: `q-${Date.now()}`,
+                                      year: '2026',
+                                      session: 'May/June',
+                                      paperVariant: `${compiledTopicalPack.subjectCode}/12`,
+                                      questionNumber: `Q${compiledTopicalPack.questions.length + 1}`,
+                                      topicTag: compiledTopicalPack.topicFocus || compiledTopicalPack.title,
+                                      marks: '1',
+                                      questionText: 'Paste verbatim question stem…',
+                                      stickyNoteMarkScheme: {
+                                        yearLabel: '2026 Mark Scheme',
+                                        correctAnswer: '',
+                                        markingPoints: ['Paste verbatim marking point…'],
+                                        examinerTip: '',
+                                      },
+                                    };
+                                    setCompiledTopicalPack({
+                                      ...compiledTopicalPack,
+                                      questions: [...compiledTopicalPack.questions, nextQ],
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-indigo-600 text-white hover:bg-indigo-500"
+                                >
+                                  <Plus className="w-3 h-3" /> Add Question
+                                </button>
                               </div>
+
                               {compiledTopicalPack.questions.map((q, qIdx) => (
                                 <div
                                   key={q.id || qIdx}
-                                  className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                                  className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
                                 >
-                                  <div className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
-                                    [{q.year}] {q.questionNumber} · {q.paperVariant}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="grid grid-cols-3 gap-1.5 flex-1">
+                                      <select
+                                        value={q.year}
+                                        onChange={(e) => {
+                                          const next = [...compiledTopicalPack.questions];
+                                          next[qIdx] = { ...q, year: e.target.value };
+                                          setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                        }}
+                                        className="px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono font-semibold"
+                                      >
+                                        {['2026', '2025', '2024', '2023', '2022', '2021', '2020', 'Specimen'].map((yr) => (
+                                          <option key={yr} value={yr}>
+                                            {yr}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="text"
+                                        value={q.questionNumber}
+                                        onChange={(e) => {
+                                          const next = [...compiledTopicalPack.questions];
+                                          next[qIdx] = { ...q, questionNumber: e.target.value };
+                                          setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                        }}
+                                        placeholder="Q1"
+                                        className="px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                                      />
+                                      <input
+                                        type="text"
+                                        value={q.paperVariant}
+                                        onChange={(e) => {
+                                          const next = [...compiledTopicalPack.questions];
+                                          next[qIdx] = { ...q, paperVariant: e.target.value };
+                                          setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                        }}
+                                        placeholder="9708/12"
+                                        className="px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = compiledTopicalPack.questions.filter((_, idx) => idx !== qIdx);
+                                        setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                      }}
+                                      aria-label="Remove question"
+                                      className="p-1 text-slate-400 hover:text-red-500"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
+
                                   <textarea
-                                    rows={2}
+                                    rows={3}
                                     value={q.questionText}
                                     onChange={(e) => {
                                       const next = [...compiledTopicalPack.questions];
                                       next[qIdx] = { ...q, questionText: e.target.value };
                                       setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
                                     }}
+                                    placeholder="Verbatim question stem…"
                                     className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                                   />
+
+                                  <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-800 space-y-1.5">
+                                    <div className="text-[10px] font-mono uppercase text-amber-700 dark:text-amber-300 font-semibold">
+                                      Sticky Mark Scheme
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={q.stickyNoteMarkScheme.correctAnswer}
+                                      onChange={(e) => {
+                                        const next = [...compiledTopicalPack.questions];
+                                        next[qIdx] = {
+                                          ...q,
+                                          stickyNoteMarkScheme: {
+                                            ...q.stickyNoteMarkScheme,
+                                            correctAnswer: e.target.value,
+                                          },
+                                        };
+                                        setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                      }}
+                                      placeholder="Key / Correct option (e.g. Option B)"
+                                      className="w-full px-2 py-1 rounded bg-amber-50/40 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-semibold"
+                                    />
+                                    <textarea
+                                      rows={2}
+                                      value={(q.stickyNoteMarkScheme.markingPoints || []).join('\n')}
+                                      onChange={(e) => {
+                                        const next = [...compiledTopicalPack.questions];
+                                        next[qIdx] = {
+                                          ...q,
+                                          stickyNoteMarkScheme: {
+                                            ...q.stickyNoteMarkScheme,
+                                            markingPoints: e.target.value.split('\n').filter((line) => line.length > 0),
+                                          },
+                                        };
+                                        setCompiledTopicalPack({ ...compiledTopicalPack, questions: next });
+                                      }}
+                                      placeholder="Mark scheme lines (one per line)…"
+                                      className="w-full px-2 py-1 rounded bg-amber-50/40 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                    />
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -923,7 +1202,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           <div className="space-y-4">
                             <div className="space-y-1.5">
                               <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Title & Chapter Badge
+                                Title &amp; Chapter Badge
                               </label>
                               <div className="grid grid-cols-3 gap-2">
                                 <input
@@ -973,9 +1252,115 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                               />
                             </div>
 
+                            {/* Detailed Textbook & Resource Sections Editor */}
+                            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                  Detailed Verbatim Textbook &amp; Resource Sections (
+                                  {compiledSpec.detailedSections?.length || 0})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const current = compiledSpec.detailedSections || [];
+                                    const nextSec: NoteDetailSection = {
+                                      numberLabel: `${current.length + 2}.`,
+                                      heading: 'New Verbatim Section',
+                                      paragraphs: ['Paste exact Cambridge textbook paragraphs here…'],
+                                      verbatimQuotes: [],
+                                      bulletPoints: [],
+                                    };
+                                    setCompiledSpec({
+                                      ...compiledSpec,
+                                      detailedSections: [...current, nextSec],
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-teal-700 text-white hover:bg-teal-600"
+                                >
+                                  <Plus className="w-3 h-3" /> Add Section
+                                </button>
+                              </div>
+
+                              {(compiledSpec.detailedSections || []).map((sec, sIdx) => (
+                                <div
+                                  key={sIdx}
+                                  className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={sec.numberLabel || ''}
+                                      onChange={(e) => {
+                                        const next = [...(compiledSpec.detailedSections || [])];
+                                        next[sIdx] = { ...sec, numberLabel: e.target.value };
+                                        setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                      }}
+                                      placeholder="1."
+                                      className="w-12 px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={sec.heading}
+                                      onChange={(e) => {
+                                        const next = [...(compiledSpec.detailedSections || [])];
+                                        next[sIdx] = { ...sec, heading: e.target.value };
+                                        setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                      }}
+                                      placeholder="Section Heading"
+                                      className="flex-1 px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-semibold"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = (compiledSpec.detailedSections || []).filter(
+                                          (_, i) => i !== sIdx
+                                        );
+                                        setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                      }}
+                                      aria-label="Delete section"
+                                      className="p-1 text-slate-400 hover:text-red-500"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <textarea
+                                    rows={4}
+                                    value={(sec.paragraphs || []).join('\n\n')}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.detailedSections || [])];
+                                      next[sIdx] = {
+                                        ...sec,
+                                        paragraphs: e.target.value
+                                          .split(/\n{2,}/)
+                                          .map((p) => p.trim())
+                                          .filter(Boolean),
+                                      };
+                                      setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                    }}
+                                    placeholder="Paste full textbook paragraphs (separate paragraphs with a blank line)…"
+                                    className="w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 leading-relaxed"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={(sec.bulletPoints || []).join('\n')}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.detailedSections || [])];
+                                      next[sIdx] = {
+                                        ...sec,
+                                        bulletPoints: e.target.value.split('\n').filter((line) => line.trim().length > 0),
+                                      };
+                                      setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                    }}
+                                    placeholder="Optional bullet points (one per line)…"
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+
                             <div className="space-y-1.5">
                               <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Real-World Case Study ({compiledSpec.realWorldCaseStudy.title})
+                                Real-World Case Study / Economist Evidence ({compiledSpec.realWorldCaseStudy.title})
                               </label>
                               <textarea
                                 rows={3}
@@ -993,69 +1378,107 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                               />
                             </div>
 
-                            <div className="space-y-1.5">
-                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Scholar&apos;s Lens Quote
-                              </label>
-                              <textarea
-                                rows={2}
-                                value={compiledSpec.scholarsLens.quoteOrPrinciple}
-                                onChange={(e) =>
-                                  setCompiledSpec({
-                                    ...compiledSpec,
-                                    scholarsLens: {
-                                      ...compiledSpec.scholarsLens,
-                                      quoteOrPrinciple: e.target.value,
-                                    },
-                                  })
-                                }
-                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-                              />
-                            </div>
-
-                            {compiledSpec.stickyNotes && compiledSpec.stickyNotes.length > 0 && (
-                              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                  Pinned Sticky Notes ({compiledSpec.stickyNotes.length})
-                                </div>
-                                {compiledSpec.stickyNotes.map((sn, snIdx) => (
-                                  <div
-                                    key={sn.id || snIdx}
-                                    className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5"
-                                  >
-                                    <div className="font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-300 uppercase">
-                                      {sn.kind.replace('_', ' ')} {sn.year ? `· ${sn.year}` : ''}
-                                    </div>
+                            {/* Sticky Notes Editor */}
+                            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                  Pinned Sticky Notes ({compiledSpec.stickyNotes?.length || 0})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextSticky: NoteStickyItem = {
+                                      id: `sn-${Date.now()}`,
+                                      kind: 'topical_question',
+                                      year: '2026',
+                                      title: 'Topical Question / Examiner Note',
+                                      content: 'Paste topical question, specimen note, or Economist essay evidence…',
+                                      points: [],
+                                      anchorSection: 'primary',
+                                    };
+                                    setCompiledSpec({
+                                      ...compiledSpec,
+                                      stickyNotes: [...(compiledSpec.stickyNotes || []), nextSticky],
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-amber-600 text-white hover:bg-amber-500"
+                                >
+                                  <Plus className="w-3 h-3" /> Add Sticky Note
+                                </button>
+                              </div>
+                              {(compiledSpec.stickyNotes || []).map((sn, snIdx) => (
+                                <div
+                                  key={sn.id || snIdx}
+                                  className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <select
+                                      value={sn.kind}
+                                      onChange={(e) => {
+                                        const next = [...(compiledSpec.stickyNotes || [])];
+                                        next[snIdx] = { ...sn, kind: e.target.value as NoteStickyKind };
+                                        setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-300 uppercase"
+                                    >
+                                      <option value="topical_question">Topical Question</option>
+                                      <option value="specimen_question">Specimen Question</option>
+                                      <option value="examiner_report">Examiner Report</option>
+                                      <option value="economist_insight">Economist / Resource</option>
+                                      <option value="mark_scheme">Mark Scheme</option>
+                                    </select>
                                     <input
                                       type="text"
-                                      value={sn.title}
+                                      value={sn.year || ''}
                                       onChange={(e) => {
                                         const next = [...(compiledSpec.stickyNotes || [])];
-                                        next[snIdx] = { ...sn, title: e.target.value };
+                                        next[snIdx] = { ...sn, year: e.target.value };
                                         setCompiledSpec({ ...compiledSpec, stickyNotes: next });
                                       }}
-                                      className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-semibold"
+                                      placeholder="Year"
+                                      className="w-16 px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[10px]"
                                     />
-                                    <textarea
-                                      rows={2}
-                                      value={sn.content}
-                                      onChange={(e) => {
-                                        const next = [...(compiledSpec.stickyNotes || [])];
-                                        next[snIdx] = { ...sn, content: e.target.value };
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = (compiledSpec.stickyNotes || []).filter((_, i) => i !== snIdx);
                                         setCompiledSpec({ ...compiledSpec, stickyNotes: next });
                                       }}
-                                      className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                                    />
+                                      aria-label="Remove sticky note"
+                                      className="p-1 text-slate-400 hover:text-red-500"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
-                                ))}
-                              </div>
-                            )}
+                                  <input
+                                    type="text"
+                                    value={sn.title}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.stickyNotes || [])];
+                                      next[snIdx] = { ...sn, title: e.target.value };
+                                      setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                    }}
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-semibold"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={sn.content}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.stickyNotes || [])];
+                                      next[snIdx] = { ...sn, content: e.target.value };
+                                      setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                    }}
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                  />
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         ) : null
                       ) : (
                         <div className="space-y-2.5">
                           <div className="text-slate-500 dark:text-slate-400">
-                            Switch color template immediately without losing your compiled questions, 60/40 margin sheet, or text:
+                            Switch layout template (font, sticky-note position &amp; column structure) immediately — ink &amp; sticky colors can be customized right inside the A4 paper toolbar:
                           </div>
                           {compilerFlavor === 'topical'
                             ? TOPICAL_TEMPLATES.map((tpl) => (
@@ -1069,10 +1492,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                       : 'border-slate-200 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/50'
                                   }`}
                                 >
-                                  <div className="flex items-center gap-2 font-semibold">
-                                    <span className={`w-3.5 h-3.5 rounded-full bg-gradient-to-br ${tpl.swatch}`} />
-                                    {tpl.name}
-                                  </div>
+                                  <div className="font-semibold">{tpl.name}</div>
                                   <div className="text-[11px] opacity-80 mt-0.5">{tpl.subtitle}</div>
                                 </button>
                               ))
@@ -1095,15 +1515,15 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                       )}
                     </div>
 
-                    {/* AI Edit Chat inside Left Inspector */}
+                    {/* Optional AI Edit Chat inside Left Inspector */}
                     <div className="border-t border-slate-200/80 dark:border-slate-800 bg-[#F4F8FA]/80 dark:bg-[#0D141F]/90 p-4 space-y-3">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-teal-500" />
-                        Ask AI to Edit Text or Change Template
+                        Optional Assistant Refinement
                       </div>
 
                       {editLog.length > 0 && (
-                        <div className="max-h-36 overflow-y-auto space-y-2 pr-1">
+                        <div className="max-h-32 overflow-y-auto space-y-2 pr-1">
                           {editLog.map((entry, idx) => (
                             <div
                               key={idx}
@@ -1126,8 +1546,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           onChange={(e) => setEditInstruction(e.target.value)}
                           placeholder={
                             compilerFlavor === 'topical'
-                              ? 'e.g. Expand 2026 sticky note bullets, or switch to Sunset Berry…'
-                              : 'e.g. Add a sticky note with a 2026 question or Economist statistic…'
+                              ? 'e.g. Add 2025 Specimen question or switch to Formal Mark-Scheme Ledger…'
+                              : 'e.g. Add Economist sticky note or expand textbook quotes…'
                           }
                           className="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                         />
@@ -1144,7 +1564,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   </div>
                 )}
 
-                {/* RIGHT PANE (or FULL): Combined Preview */}
+                {/* RIGHT PANE (or FULL): Printable A4 Paper Preview */}
                 <div className={`${previewLayout === 'split' ? 'xl:col-span-7' : 'xl:col-span-12'} space-y-4`}>
                   {compilerFlavor === 'topical' && compiledTopicalPack ? (
                     <TopicalPackCanvas
@@ -1157,6 +1577,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   ) : compiledSpec ? (
                     <IllustratedNoteCanvas
                       spec={compiledSpec}
+                      onSwitchTemplate={handleSwitchTemplate}
                       onUpdateSpec={(patch) =>
                         setCompiledSpec((prev) => (prev ? { ...prev, ...patch } : prev))
                       }
@@ -1166,17 +1587,17 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   {previewLayout === 'full' && (
                     <form
                       onSubmit={handleEditViaAi}
-                      className="bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center gap-3"
+                      className="print:hidden bg-[#F9FBFD]/95 dark:bg-[#101722]/95 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center gap-3"
                     >
                       <span className="text-xs font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1.5 shrink-0">
                         <Sparkles className="w-3.5 h-3.5" />
-                        Edit Preview:
+                        Refine A4 Paper:
                       </span>
                       <input
                         type="text"
                         value={editInstruction}
                         onChange={(e) => setEditInstruction(e.target.value)}
-                        placeholder="Ask AI to edit any question, sticky note, or switch color template…"
+                        placeholder="Ask to edit any verbatim section, add a sticky note, or switch layout template…"
                         className="flex-1 min-w-[220px] px-3.5 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                       />
                       <button
@@ -1185,7 +1606,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                         className="px-4 py-2 rounded-xl bg-teal-700 text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
                       >
                         {applyingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                        Update Preview
+                        Update A4 Paper
                       </button>
                     </form>
                   )}
@@ -1195,17 +1616,17 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
           )}
 
           {!activeCompiledPayload && !compiling && (
-            <div className="bg-[#F9FBFD]/80 dark:bg-[#101722]/85 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3">
-              <BookOpen className="w-8 h-8 text-teal-500 mx-auto" />
+            <div className="print:hidden bg-[#F9FBFD]/80 dark:bg-[#101722]/85 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3">
+              <FileText className="w-8 h-8 text-teal-500 mx-auto" />
               <h3 className="text-lg font-semibold font-display text-slate-800 dark:text-slate-100">
                 {compilerFlavor === 'topical'
-                  ? 'Ready to Compile 2026 → 2020 Topical Questions & Sticky-Note Mark Schemes'
-                  : 'Ready to Compile Textbook-Grade Illustrated Notes'}
+                  ? 'Printable A4 Portrait Topical Q&A Paper (2026 → 2020 + Specimen)'
+                  : 'Printable A4 Concept Paper (60% Notes / 40% Margin Sheet)'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
                 {compilerFlavor === 'topical'
-                  ? 'Pick a subject, enter a syllabus topic, and select any of the 6 colorful sticky-note templates. Questions are extracted with 2026 first down to 2020 last, paired alongside year-stamped sticky-note mark schemes.'
-                  : 'Pick a subject and enter any syllabus topic above (or click one of the starter topics). AI compiles the text directly onto an illustrated spread with tables, SVG diagrams, Scholar’s Lens, and Cambridge Mark Scheme notes.'}
+                  ? 'Click “Blank A4 Paper (No AI)” to paste verbatim questions and mark schemes manually, or click “Assemble onto A4 Paper” to extract exact 2026–2020 questions & sticky-note mark schemes onto any of the 6 Portrait A4 layouts.'
+                  : 'Click “Blank A4 Paper (No AI)” to paste verbatim textbook notes manually with zero AI, or assemble exact quotes from your uploaded Cambridge textbook, syllabus, mark schemes & Economist files onto A4 Portrait or Landscape paper.'}
               </p>
             </div>
           )}
@@ -1448,6 +1869,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     ) : selectedNoteSpec ? (
                       <IllustratedNoteCanvas
                         spec={selectedNoteSpec}
+                        onSwitchTemplate={(nextTpl) =>
+                          persistArchiveSpecPatch(selectedNote, { ...selectedNoteSpec, templateId: nextTpl })
+                        }
                         onUpdateSpec={(patch) =>
                           persistArchiveSpecPatch(selectedNote, { ...selectedNoteSpec, ...patch })
                         }

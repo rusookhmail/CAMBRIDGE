@@ -122,41 +122,95 @@
     to bottom,
     transparent 0px,
     transparent 27px,
-    rgba(148, 163, 184, 0.45) 27px,
-    rgba(148, 163, 184, 0.45) 28px
+    rgba(148, 163, 184, 0.58) 27px,
+    rgba(148, 163, 184, 0.58) 28px
   );
   background-size: 100% 28px;
 }
 
-.dark .notebook-paper-lined {
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0px,
-    transparent 27px,
-    rgba(71, 85, 105, 0.52) 27px,
-    rgba(71, 85, 105, 0.52) 28px
-  );
-}
-
 .notebook-paper-graph {
   background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.28) 1px, transparent 1px);
+    linear-gradient(to right, rgba(148, 163, 184, 0.34) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.34) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
-.dark .notebook-paper-graph {
-  background-image:
-    linear-gradient(to right, rgba(71, 85, 105, 0.42) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(71, 85, 105, 0.42) 1px, transparent 1px);
-}
-
 .notebook-paper-dotted {
-  background-image: radial-gradient(circle, rgba(100, 116, 139, 0.48) 1.25px, transparent 1.25px);
+  background-image: radial-gradient(circle, rgba(100, 116, 139, 0.52) 1.25px, transparent 1.25px);
   background-size: 20px 20px;
 }
 
-.dark .notebook-paper-dotted {
-  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.36) 1.25px, transparent 1.25px);
+.font-study-hand {
+  font-family: 'Patrick Hand', 'Plus Jakarta Sans', cursive, sans-serif;
 }
+
+.font-study-serif {
+  font-family: 'Lora', Georgia, serif;
+}
+
+.font-study-editorial {
+  font-family: 'Fraunces', Georgia, serif;
+}
+
+.font-study-sans {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.font-study-mono {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body,
+  #root,
+  *:has(.a4-printable-sheet) {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    transform: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body *:not(.a4-printable-sheet):not(.a4-printable-sheet *):not(:has(.a4-printable-sheet)) {
+    display: none !important;
+  }
+
+  .a4-printable-sheet {
+    position: relative !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+
+  .a4-split-row {
+    display: flex !important;
+    flex-direction: row !important;
+  }
+
+  .a4-split-row-flipped {
+    display: flex !important;
+    flex-direction: row-reverse !important;
+  }
+
+  .a4-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
 

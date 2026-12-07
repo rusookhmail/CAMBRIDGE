@@ -1,6 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Eye, Grid3X3, GripHorizontal, Rows3, Square } from 'lucide-react';
-import { NoteStickyKind, NotebookPaperStyle } from '../types';
+import {
+  ArrowLeftRight,
+  Eye,
+  Grid3X3,
+  GripHorizontal,
+  Palette,
+  Printer,
+  RectangleHorizontal,
+  RectangleVertical,
+  Rows3,
+  SlidersHorizontal,
+  Square,
+} from 'lucide-react';
+import {
+  NoteStickyKind,
+  NotebookPaperStyle,
+  PaperAccentColor,
+  PaperOrientation,
+  StickyTone,
+} from '../types';
+
+export type { StickyTone };
 
 export const PAPER_STYLE_OPTIONS: {
   id: NotebookPaperStyle;
@@ -13,14 +33,105 @@ export const PAPER_STYLE_OPTIONS: {
   { id: 'blank', label: 'Blank', icon: Square },
 ];
 
-export type StickyTone =
-  | 'slate'
-  | 'butter'
-  | 'mint'
-  | 'marigold'
-  | 'aqua'
-  | 'apricot'
-  | 'rose';
+export const PAPER_ACCENT_OPTIONS: {
+  id: PaperAccentColor;
+  label: string;
+  swatchHex: string;
+  headingText: string;
+  borderTint: string;
+  subtleFill: string;
+  badgeBg: string;
+  ruleBorder: string;
+}[] = [
+  {
+    id: 'ink',
+    label: 'Ink Black',
+    swatchHex: '#1E293B',
+    headingText: 'text-slate-900',
+    borderTint: 'border-slate-300',
+    subtleFill: 'bg-slate-50',
+    badgeBg: 'bg-slate-900 text-white',
+    ruleBorder: 'border-slate-800',
+  },
+  {
+    id: 'oxford',
+    label: 'Oxford Blue',
+    swatchHex: '#1D4ED8',
+    headingText: 'text-[#0F3D75]',
+    borderTint: 'border-blue-200',
+    subtleFill: 'bg-blue-50/55',
+    badgeBg: 'bg-[#0F4C81] text-white',
+    ruleBorder: 'border-[#0F4C81]',
+  },
+  {
+    id: 'teal',
+    label: 'Cambridge Teal',
+    swatchHex: '#0F766E',
+    headingText: 'text-teal-900',
+    borderTint: 'border-teal-200',
+    subtleFill: 'bg-teal-50/55',
+    badgeBg: 'bg-teal-800 text-white',
+    ruleBorder: 'border-teal-800',
+  },
+  {
+    id: 'indigo',
+    label: 'Royal Indigo',
+    swatchHex: '#4338CA',
+    headingText: 'text-indigo-950',
+    borderTint: 'border-indigo-200',
+    subtleFill: 'bg-indigo-50/55',
+    badgeBg: 'bg-indigo-800 text-white',
+    ruleBorder: 'border-indigo-800',
+  },
+  {
+    id: 'emerald',
+    label: 'Forest Green',
+    swatchHex: '#047857',
+    headingText: 'text-emerald-950',
+    borderTint: 'border-emerald-200',
+    subtleFill: 'bg-emerald-50/55',
+    badgeBg: 'bg-emerald-800 text-white',
+    ruleBorder: 'border-emerald-800',
+  },
+  {
+    id: 'burgundy',
+    label: 'Burgundy',
+    swatchHex: '#9F1239',
+    headingText: 'text-rose-950',
+    borderTint: 'border-rose-200',
+    subtleFill: 'bg-rose-50/55',
+    badgeBg: 'bg-rose-800 text-white',
+    ruleBorder: 'border-rose-800',
+  },
+  {
+    id: 'amber',
+    label: 'Ochre Gold',
+    swatchHex: '#B45309',
+    headingText: 'text-amber-950',
+    borderTint: 'border-amber-200',
+    subtleFill: 'bg-amber-50/60',
+    badgeBg: 'bg-amber-800 text-white',
+    ruleBorder: 'border-amber-800',
+  },
+];
+
+export const STICKY_COLOR_OPTIONS: {
+  id: StickyTone;
+  label: string;
+  swatchHex: string;
+}[] = [
+  { id: 'slate', label: 'Classic Gray', swatchHex: '#DFE2E5' },
+  { id: 'butter', label: 'Butter', swatchHex: '#FEF3B0' },
+  { id: 'mint', label: 'Mint', swatchHex: '#DCFCE7' },
+  { id: 'marigold', label: 'Marigold', swatchHex: '#FDE68A' },
+  { id: 'aqua', label: 'Sky Aqua', swatchHex: '#CFFAFE' },
+  { id: 'apricot', label: 'Apricot', swatchHex: '#FFEDD5' },
+  { id: 'rose', label: 'Soft Rose', swatchHex: '#FCE7F3' },
+];
+
+export function getAccentTheme(accent?: PaperAccentColor) {
+  return PAPER_ACCENT_OPTIONS.find((a) => a.id === accent) || PAPER_ACCENT_OPTIONS[0];
+}
 
 const STICKY_TONE_CLASSES: Record<
   StickyTone,
@@ -33,53 +144,53 @@ const STICKY_TONE_CLASSES: Record<
   }
 > = {
   slate: {
-    bg: 'bg-[#DFE2E5] dark:bg-[#232A34]',
-    ink: 'text-[#1E242B] dark:text-slate-100',
-    subInk: 'text-[#475569] dark:text-slate-300',
-    divider: 'border-slate-400/45 dark:border-slate-600/60',
-    tagBg: 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900',
+    bg: 'bg-[#DFE2E5]',
+    ink: 'text-[#1E242B]',
+    subInk: 'text-[#475569]',
+    divider: 'border-slate-400/45',
+    tagBg: 'bg-slate-800 text-white',
   },
   butter: {
-    bg: 'bg-[#FEF3B0] dark:bg-[#3A3316]',
-    ink: 'text-[#3B2600] dark:text-amber-50',
-    subInk: 'text-[#713F12] dark:text-amber-200',
-    divider: 'border-amber-700/20 dark:border-amber-400/25',
-    tagBg: 'bg-amber-900 text-amber-50 dark:bg-amber-300 dark:text-amber-950',
+    bg: 'bg-[#FEF3B0]',
+    ink: 'text-[#3B2600]',
+    subInk: 'text-[#713F12]',
+    divider: 'border-amber-700/20',
+    tagBg: 'bg-amber-900 text-amber-50',
   },
   mint: {
-    bg: 'bg-[#DCFCE7] dark:bg-[#143324]',
-    ink: 'text-[#052E16] dark:text-emerald-50',
-    subInk: 'text-[#166534] dark:text-emerald-200',
-    divider: 'border-emerald-700/20 dark:border-emerald-400/25',
-    tagBg: 'bg-emerald-800 text-white dark:bg-emerald-300 dark:text-emerald-950',
+    bg: 'bg-[#DCFCE7]',
+    ink: 'text-[#052E16]',
+    subInk: 'text-[#166534]',
+    divider: 'border-emerald-700/20',
+    tagBg: 'bg-emerald-800 text-white',
   },
   marigold: {
-    bg: 'bg-[#FDE68A] dark:bg-[#3B2C12]',
-    ink: 'text-[#311502] dark:text-amber-50',
-    subInk: 'text-[#78350F] dark:text-amber-200',
-    divider: 'border-amber-800/20 dark:border-amber-400/25',
-    tagBg: 'bg-violet-800 text-white dark:bg-amber-300 dark:text-amber-950',
+    bg: 'bg-[#FDE68A]',
+    ink: 'text-[#311502]',
+    subInk: 'text-[#78350F]',
+    divider: 'border-amber-800/20',
+    tagBg: 'bg-amber-950 text-amber-50',
   },
   aqua: {
-    bg: 'bg-[#CFFAFE] dark:bg-[#12303B]',
-    ink: 'text-[#083344] dark:text-cyan-50',
-    subInk: 'text-[#155E75] dark:text-cyan-200',
-    divider: 'border-cyan-700/20 dark:border-cyan-400/25',
-    tagBg: 'bg-cyan-900 text-white dark:bg-cyan-300 dark:text-cyan-950',
+    bg: 'bg-[#CFFAFE]',
+    ink: 'text-[#083344]',
+    subInk: 'text-[#155E75]',
+    divider: 'border-cyan-700/20',
+    tagBg: 'bg-cyan-900 text-white',
   },
   apricot: {
-    bg: 'bg-[#FFEDD5] dark:bg-[#382115]',
-    ink: 'text-[#431407] dark:text-orange-50',
-    subInk: 'text-[#9A3412] dark:text-orange-200',
-    divider: 'border-orange-700/20 dark:border-orange-400/25',
-    tagBg: 'bg-teal-800 text-white dark:bg-orange-300 dark:text-orange-950',
+    bg: 'bg-[#FFEDD5]',
+    ink: 'text-[#431407]',
+    subInk: 'text-[#9A3412]',
+    divider: 'border-orange-700/20',
+    tagBg: 'bg-orange-900 text-white',
   },
   rose: {
-    bg: 'bg-[#FCE7F3] dark:bg-[#3A192D]',
-    ink: 'text-[#3B0764] dark:text-pink-50',
-    subInk: 'text-[#831843] dark:text-pink-200',
-    divider: 'border-rose-700/20 dark:border-rose-400/25',
-    tagBg: 'bg-fuchsia-800 text-white dark:bg-pink-300 dark:text-pink-950',
+    bg: 'bg-[#FCE7F3]',
+    ink: 'text-[#3B0764]',
+    subInk: 'text-[#831843]',
+    divider: 'border-rose-700/20',
+    tagBg: 'bg-rose-900 text-white',
   },
 };
 
@@ -87,14 +198,14 @@ const KIND_LABELS: Record<NoteStickyKind, string> = {
   topical_question: 'Topical Question',
   specimen_question: 'Specimen Question',
   examiner_report: 'Examiner Report',
-  economist_insight: 'Essay & Economist Insight',
+  economist_insight: 'Additional Resource / Essay',
   mark_scheme: 'Mark Scheme',
 };
 
 export function stickyToneForKind(kind?: NoteStickyKind): StickyTone {
   switch (kind) {
     case 'topical_question':
-      return 'butter';
+      return 'slate';
     case 'specimen_question':
       return 'aqua';
     case 'examiner_report':
@@ -102,7 +213,7 @@ export function stickyToneForKind(kind?: NoteStickyKind): StickyTone {
     case 'economist_insight':
       return 'mint';
     case 'mark_scheme':
-      return 'apricot';
+      return 'butter';
     default:
       return 'slate';
   }
@@ -121,8 +232,7 @@ interface TornPaperclipStickyNoteProps {
   hiddenForSelfTest?: boolean;
   onReveal?: () => void;
   revealLabel?: string;
-  tearFillClass?: string;
-  holeFillClass?: string;
+  compact?: boolean;
 }
 
 export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = ({
@@ -134,28 +244,26 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
   points = [],
   answerHighlight,
   examinerTip,
-  tone,
+  tone = 'slate',
   hiddenForSelfTest = false,
   onReveal,
   revealLabel = 'Reveal Sticky Note',
-  tearFillClass = 'fill-white dark:fill-[#0F1723]',
-  holeFillClass = 'bg-white dark:bg-[#0F1723]',
+  compact = false,
 }) => {
-  const resolvedTone = tone || stickyToneForKind(kind);
-  const style = STICKY_TONE_CLASSES[resolvedTone];
+  const style = STICKY_TONE_CLASSES[tone] || STICKY_TONE_CLASSES.slate;
 
   return (
-    <div className="relative pt-3.5 pb-1 select-text">
+    <div className="relative pt-3.5 pb-1 select-text a4-avoid-break">
       {/* Realistic Paperclip SVG clipped over top-right edge */}
       <svg
         aria-hidden="true"
         viewBox="0 0 42 74"
-        className="w-7 h-12 absolute top-0 right-5 z-20 drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)] pointer-events-none rotate-[14deg]"
+        className="w-6 h-11 absolute top-0 right-4 z-20 drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)] pointer-events-none rotate-[14deg]"
       >
         <path
           d="M 14 58 L 14 20 C 14 9 30 9 30 20 L 30 56 C 30 65 18 65 18 56 L 18 24 C 18 18 26 18 26 24 L 26 49"
           fill="none"
-          stroke="#64748B"
+          stroke="#52525B"
           strokeWidth="2.8"
           strokeLinecap="round"
         />
@@ -165,69 +273,56 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
           stroke="#CBD5E1"
           strokeWidth="0.9"
           strokeLinecap="round"
-          transform="translate(-0.6 -0.4)"
+          transform="translate(-0.5 -0.4)"
         />
       </svg>
 
-      {/* Main Sticky Note Body with 4 left punched holes + jagged torn bottom */}
-      <div
-        className={`relative rounded-t-md shadow-[0_6px_14px_rgba(15,23,42,0.10)] ${style.bg} ${style.ink}`}
-      >
-        {/* 4 Punched Binder Holes down Left Margin */}
+      {/* Main Sticky Note Body with 4 left punched binder holes + jagged torn bottom */}
+      <div className={`relative rounded-t-sm shadow-[0_3px_10px_rgba(15,23,42,0.10)] ${style.bg} ${style.ink}`}>
         <div
           aria-hidden="true"
-          className="absolute left-3 top-4 bottom-5 flex flex-col justify-between pointer-events-none"
+          className="absolute left-2.5 top-3.5 bottom-4 flex flex-col justify-between pointer-events-none"
         >
           {[0, 1, 2, 3].map((h) => (
-            <span
-              key={h}
-              className={`w-3 h-3 rounded-full shadow-inner border border-black/10 ${holeFillClass}`}
-            />
+            <span key={h} className="w-2.5 h-2.5 rounded-full bg-white shadow-inner border border-black/15" />
           ))}
         </div>
 
-        <div className="pl-9 pr-5 pt-4 pb-6 space-y-2">
-          {/* Header Row */}
-          <div className={`flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b ${style.divider}`}>
-            <div className="flex flex-wrap items-center gap-2 pr-6">
+        <div className={`${compact ? 'pl-7 pr-4 pt-3 pb-4' : 'pl-8 pr-4 pt-3.5 pb-5'} space-y-1.5`}>
+          <div className={`flex flex-wrap items-center justify-between gap-1.5 pb-1 border-b ${style.divider}`}>
+            <div className="flex flex-wrap items-center gap-1.5 pr-6">
               {kind && (
-                <span className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wide rounded ${style.tagBg}`}>
+                <span className={`px-1.5 py-0.5 text-[9px] font-study-mono font-bold uppercase tracking-wide rounded-xs ${style.tagBg}`}>
                   {KIND_LABELS[kind]}
                 </span>
               )}
-              <span className="text-xs font-bold leading-snug">{title}</span>
+              <span className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold leading-snug`}>{title}</span>
             </div>
-            {year && (
-              <span className={`text-[11px] font-mono font-semibold ${style.subInk}`}>
-                {year}
-              </span>
-            )}
+            {year && <span className={`text-[10px] font-study-mono font-bold ${style.subInk}`}>{year}</span>}
           </div>
 
           {sourceLabel && (
-            <div className={`text-[10px] font-mono ${style.subInk}`}>
-              Source: {sourceLabel}
-            </div>
+            <div className={`text-[10px] font-study-mono ${style.subInk}`}>Source: {sourceLabel}</div>
           )}
 
           {hiddenForSelfTest ? (
-            <div className="py-3 text-center space-y-2">
-              <p className={`text-xs ${style.subInk}`}>Sticky note hidden for self-testing.</p>
+            <div className="py-2.5 text-center space-y-1.5">
+              <p className={`text-[11px] ${style.subInk}`}>Mark scheme sticky note hidden for self-testing.</p>
               {onReveal && (
                 <button
                   type="button"
                   onClick={onReveal}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded bg-slate-900 text-white hover:bg-slate-800"
                 >
-                  <Eye className="w-3.5 h-3.5" />
+                  <Eye className="w-3 h-3" />
                   {revealLabel}
                 </button>
               )}
             </div>
           ) : (
-            <div className="space-y-2 text-xs leading-relaxed">
+            <div className={`${compact ? 'text-[11px]' : 'text-[11.5px]'} leading-snug space-y-1.5`}>
               {answerHighlight && (
-                <div className={`px-2.5 py-1.5 rounded border font-semibold ${style.divider} bg-white/45 dark:bg-black/20`}>
+                <div className={`px-2 py-1 rounded-xs border font-semibold ${style.divider} bg-white/55`}>
                   Answer: {answerHighlight}
                 </div>
               )}
@@ -235,16 +330,18 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
               {content && <p className="whitespace-pre-line">{content}</p>}
 
               {points.length > 0 && (
-                <ul className="space-y-1 pl-4 list-disc">
+                <ul className="space-y-0.5 pl-4 list-disc">
                   {points.map((pt, idx) => (
-                    <li key={idx}>{pt}</li>
+                    <li key={idx} className="whitespace-pre-line">
+                      {pt}
+                    </li>
                   ))}
                 </ul>
               )}
 
               {examinerTip && (
-                <div className={`pt-1.5 border-t ${style.divider} text-[11px] ${style.subInk}`}>
-                  <span className="font-semibold">Examiner Report Note: </span>
+                <div className={`pt-1 border-t ${style.divider} text-[10.5px] ${style.subInk}`}>
+                  <span className="font-semibold">Examiner Report: </span>
                   {examinerTip}
                 </div>
               )}
@@ -252,16 +349,11 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
           )}
         </div>
 
-        {/* Torn Ragged Bottom Edge SVG */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 400 14"
-          preserveAspectRatio="none"
-          className="block w-full h-3 -mt-2"
-        >
+        {/* Torn Ragged Bottom Edge SVG (pure white paper underneath) */}
+        <svg aria-hidden="true" viewBox="0 0 400 13" preserveAspectRatio="none" className="block w-full h-3 -mt-2">
           <path
-            d="M0,14 L0,6 L10,11 L21,4 L32,10 L44,5 L56,12 L68,6 L81,10 L93,3 L106,11 L119,5 L131,11 L143,6 L156,10 L169,4 L182,11 L195,5 L208,11 L220,4 L234,10 L247,5 L260,12 L273,5 L286,10 L299,4 L312,11 L325,6 L338,10 L351,4 L364,11 L377,5 L389,10 L400,5 L400,14 Z"
-            className={tearFillClass}
+            d="M0,13 L0,6 L11,10 L22,3 L34,9 L45,4 L58,11 L70,5 L83,9 L96,3 L109,10 L122,4 L134,10 L147,5 L160,9 L173,3 L186,10 L199,4 L212,10 L224,3 L238,9 L251,4 L264,11 L277,4 L290,9 L303,3 L316,10 L329,5 L342,9 L355,3 L368,10 L381,4 L392,9 L400,4 L400,13 Z"
+            fill="#FFFFFF"
           />
         </svg>
       </div>
@@ -272,62 +364,99 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
 interface NotebookSplitShellProps {
   paperStyle?: NotebookPaperStyle;
   splitFlipped?: boolean;
+  splitRatio?: number;
+  orientation?: PaperOrientation;
+  allowOrientationToggle?: boolean;
+  accentColor?: PaperAccentColor;
+  stickyColor?: StickyTone;
   marginScratchpad?: string;
   onPaperStyleChange?: (style: NotebookPaperStyle) => void;
   onSplitFlippedChange?: (flipped: boolean) => void;
+  onSplitRatioChange?: (ratio: number) => void;
+  onOrientationChange?: (orientation: PaperOrientation) => void;
+  onAccentColorChange?: (accent: PaperAccentColor) => void;
+  onStickyColorChange?: (sticky: StickyTone) => void;
   onMarginScratchpadChange?: (text: string) => void;
-  headerBanner?: React.ReactNode;
-  primarySheetClassName?: string;
-  marginSheetClassName?: string;
+  toolbarExtra?: React.ReactNode;
+  documentHeader?: React.ReactNode;
+  fontClassName?: string;
   children: React.ReactNode;
 }
 
 export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
   paperStyle: controlledPaperStyle,
   splitFlipped: controlledFlipped,
+  splitRatio: controlledSplitRatio,
+  orientation: controlledOrientation,
+  allowOrientationToggle = false,
+  accentColor: controlledAccent,
+  stickyColor: controlledSticky,
   marginScratchpad: controlledScratchpad,
   onPaperStyleChange,
   onSplitFlippedChange,
+  onSplitRatioChange,
+  onOrientationChange,
+  onAccentColorChange,
+  onStickyColorChange,
   onMarginScratchpadChange,
-  headerBanner,
-  primarySheetClassName = 'bg-white dark:bg-[#0F1723] text-slate-800 dark:text-slate-100',
-  marginSheetClassName = 'bg-white dark:bg-[#0C131E] text-slate-800 dark:text-slate-100',
+  toolbarExtra,
+  documentHeader,
+  fontClassName = 'font-study-sans',
   children,
 }) => {
   const [localPaperStyle, setLocalPaperStyle] = useState<NotebookPaperStyle>(controlledPaperStyle || 'lined');
   const [localFlipped, setLocalFlipped] = useState<boolean>(Boolean(controlledFlipped));
+  const [localRatio, setLocalRatio] = useState<number>(controlledSplitRatio ?? 60);
+  const [localOrientation, setLocalOrientation] = useState<PaperOrientation>(controlledOrientation || 'portrait');
+  const [localAccent, setLocalAccent] = useState<PaperAccentColor>(controlledAccent || 'ink');
+  const [localSticky, setLocalSticky] = useState<StickyTone | undefined>(controlledSticky);
   const [localScratchpad, setLocalScratchpad] = useState<string>(controlledScratchpad || '');
 
   useEffect(() => {
     if (controlledPaperStyle) setLocalPaperStyle(controlledPaperStyle);
   }, [controlledPaperStyle]);
-
   useEffect(() => {
     if (typeof controlledFlipped === 'boolean') setLocalFlipped(controlledFlipped);
   }, [controlledFlipped]);
-
+  useEffect(() => {
+    if (typeof controlledSplitRatio === 'number') setLocalRatio(controlledSplitRatio);
+  }, [controlledSplitRatio]);
+  useEffect(() => {
+    if (controlledOrientation) setLocalOrientation(controlledOrientation);
+  }, [controlledOrientation]);
+  useEffect(() => {
+    if (controlledAccent) setLocalAccent(controlledAccent);
+  }, [controlledAccent]);
+  useEffect(() => {
+    if (controlledSticky) setLocalSticky(controlledSticky);
+  }, [controlledSticky]);
   useEffect(() => {
     if (typeof controlledScratchpad === 'string') setLocalScratchpad(controlledScratchpad);
   }, [controlledScratchpad]);
 
   const activePaperStyle = controlledPaperStyle || localPaperStyle;
   const activeFlipped = typeof controlledFlipped === 'boolean' ? controlledFlipped : localFlipped;
+  const activeRatio = Math.min(80, Math.max(45, controlledSplitRatio ?? localRatio));
+  const activeOrientation: PaperOrientation = allowOrientationToggle
+    ? controlledOrientation || localOrientation
+    : 'portrait';
+  const activeAccent = controlledAccent || localAccent;
+  const activeSticky = controlledSticky || localSticky;
   const activeScratchpad = typeof controlledScratchpad === 'string' ? controlledScratchpad : localScratchpad;
 
-  const handleStyleSelect = (next: NotebookPaperStyle) => {
-    setLocalPaperStyle(next);
-    onPaperStyleChange?.(next);
-  };
+  const sheetRatio = 100 - activeRatio;
 
-  const handleFlipToggle = () => {
-    const next = !activeFlipped;
-    setLocalFlipped(next);
-    onSplitFlippedChange?.(next);
-  };
-
-  const handleScratchpadEdit = (val: string) => {
-    setLocalScratchpad(val);
-    onMarginScratchpadChange?.(val);
+  const handlePrintA4 = () => {
+    const existing = document.getElementById('a4-dynamic-page-rule');
+    if (existing) existing.remove();
+    const styleEl = document.createElement('style');
+    styleEl.id = 'a4-dynamic-page-rule';
+    styleEl.textContent = `@page { size: A4 ${activeOrientation}; margin: 8mm; }`;
+    document.head.appendChild(styleEl);
+    window.print();
+    window.setTimeout(() => {
+      document.getElementById('a4-dynamic-page-rule')?.remove();
+    }, 1000);
   };
 
   const marginPatternClass =
@@ -340,48 +469,205 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
       : '';
 
   return (
-    <div className="rounded-2xl border border-slate-300/85 dark:border-slate-700/85 overflow-hidden shadow-md bg-white dark:bg-[#0F1723]">
-      {/* Optional Colorful / Editorial Sheet Header Banner */}
-      {headerBanner}
+    <div className="space-y-4">
+      {/* Desk Controls (Hidden when printing to A4 PDF) */}
+      <div className="print:hidden rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-[#F8FAFC] dark:bg-[#111927] p-3 space-y-2.5">
+        {/* Row 1: Split Size Slider, Flip Sides, 40% Sheet Style, A4 Orientation, Print Button */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Flip Sides */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !activeFlipped;
+                setLocalFlipped(next);
+                onSplitFlippedChange?.(next);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Flip Sides</span>
+            </button>
 
-      {/* 60/40 Split + Paper Style Control Strip */}
-      <div className="px-4 sm:px-5 py-2.5 bg-slate-100/90 dark:bg-[#111927] border-b border-slate-300/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleFlipToggle}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            <span>Flip Sides</span>
-          </button>
-          <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-            {activeFlipped ? '40% Margin · 60% Notes' : '60% Notes · 40% Margin'}
-          </span>
-        </div>
-
-        {/* 40% Notebook Margin Style Selector (Lined default, Graph, Dotted, Blank) */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
-            40% Sheet:
-          </span>
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-800">
-            {PAPER_STYLE_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const isSelected = activePaperStyle === opt.id;
-              return (
+            {/* Editable Size Split Ratio */}
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="font-study-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                {activeRatio}% / {sheetRatio}%
+              </span>
+              <input
+                type="range"
+                min={45}
+                max={80}
+                step={5}
+                value={activeRatio}
+                aria-label="Notes vs Margin Sheet Width Percentage"
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setLocalRatio(val);
+                  onSplitRatioChange?.(val);
+                }}
+                className="w-20 accent-teal-700 cursor-pointer"
+              />
+              {[50, 60, 70].map((preset) => (
                 <button
-                  key={opt.id}
+                  key={preset}
                   type="button"
-                  onClick={() => handleStyleSelect(opt.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  onClick={() => {
+                    setLocalRatio(preset);
+                    onSplitRatioChange?.(preset);
+                  }}
+                  className={`px-1.5 py-0.5 text-[10px] font-study-mono rounded ${
+                    activeRatio === preset
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
-                  <span>{opt.label}</span>
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            {/* A4 Orientation Toggle (Concept Notes ONLY; Topical Q&A locked Portrait) */}
+            {allowOrientationToggle ? (
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalOrientation('portrait');
+                    onOrientationChange?.('portrait');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
+                    activeOrientation === 'portrait'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <RectangleVertical className="w-3 h-3" />
+                  A4 Portrait
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalOrientation('landscape');
+                    onOrientationChange?.('landscape');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
+                    activeOrientation === 'landscape'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <RectangleHorizontal className="w-3 h-3" />
+                  A4 Landscape
+                </button>
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-study-mono rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                <RectangleVertical className="w-3 h-3" />
+                A4 Portrait
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* 40% Sheet Style Selector (Lined default, Graph, Dotted, Blank) */}
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-800">
+              {PAPER_STYLE_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = activePaperStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setLocalPaperStyle(opt.id);
+                      onPaperStyleChange?.(opt.id);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      isSelected
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {toolbarExtra}
+
+            <button
+              type="button"
+              onClick={handlePrintA4}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print / Save A4 PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Independent Color Editing (Ink/Accent Color + Sticky Note Color inside EVERY template) */}
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300 mr-1">
+              <Palette className="w-3 h-3" />
+              Ink &amp; Heading Color:
+            </span>
+            {PAPER_ACCENT_OPTIONS.map((acc) => {
+              const selected = activeAccent === acc.id;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  title={acc.label}
+                  onClick={() => {
+                    setLocalAccent(acc.id);
+                    onAccentColorChange?.(acc.id);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] transition-all ${
+                    selected
+                      ? 'border-slate-900 dark:border-white bg-white dark:bg-slate-800 font-semibold text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/70'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15"
+                    style={{ backgroundColor: acc.swatchHex }}
+                  />
+                  {acc.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-medium text-slate-600 dark:text-slate-300 mr-1">Sticky Note Color:</span>
+            {STICKY_COLOR_OPTIONS.map((st) => {
+              const selected = activeSticky === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  title={st.label}
+                  onClick={() => {
+                    setLocalSticky(st.id);
+                    onStickyColorChange?.(st.id);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] transition-all ${
+                    selected
+                      ? 'border-slate-900 dark:border-white bg-white dark:bg-slate-800 font-semibold text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/70'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs border border-black/20"
+                    style={{ backgroundColor: st.swatchHex }}
+                  />
+                  {st.label}
                 </button>
               );
             })}
@@ -389,46 +675,72 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
         </div>
       </div>
 
-      {/* 60% / 40% Split Sheet Body */}
-      <div
-        className={`flex flex-col ${
-          activeFlipped ? 'lg:flex-row-reverse' : 'lg:flex-row'
-        } items-stretch min-h-[680px]`}
-      >
-        {/* 60% PRIMARY CONTENT SHEET */}
-        <div className={`w-full lg:w-[60%] p-5 sm:p-7 ${primarySheetClassName}`}>
-          {children}
-        </div>
-
-        {/* Double-Rule Vertical Notebook Divider (matches reference image) */}
+      {/* REAL PRINTABLE A4 PAPER SHEET */}
+      <div className="overflow-x-auto pb-2">
         <div
-          aria-hidden="true"
-          className="h-1 lg:h-auto lg:w-[5px] shrink-0 bg-slate-300/60 dark:bg-slate-700/70 border-y lg:border-y-0 lg:border-x border-slate-400/70 dark:border-slate-600"
-        />
-
-        {/* 40% SWITCHABLE MARGIN NOTEBOOK SHEET (Lined / Graph / Dotted / Blank) */}
-        <aside
-          className={`w-full lg:w-[40%] relative flex flex-col ${marginSheetClassName} ${marginPatternClass}`}
+          className={`a4-printable-sheet mx-auto bg-white text-slate-900 border border-slate-300 shadow-[0_6px_24px_rgba(15,23,42,0.12)] ${fontClassName} ${
+            activeOrientation === 'landscape'
+              ? 'w-full max-w-[1122px] min-h-[794px]'
+              : 'w-full max-w-[820px] min-h-[1158px]'
+          }`}
         >
-          <div className="h-[28px] px-4 flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {activePaperStyle} Sheet (40%)
-            </span>
-            {activeScratchpad.trim() && (
-              <span className="text-[10px] font-mono text-teal-700 dark:text-teal-300">
-                {activeScratchpad.trim().split(/\s+/).length} words
-              </span>
-            )}
-          </div>
+          {/* Optional Clean Document Top Header Rule (never website gradient banner) */}
+          {documentHeader && (
+            <div className="px-6 py-3.5 border-b border-slate-300 bg-white">
+              {documentHeader}
+            </div>
+          )}
 
-          <textarea
-            value={activeScratchpad}
-            onChange={(e) => handleScratchpadEdit(e.target.value)}
-            aria-label="40% Notebook Margin Sheet"
-            placeholder="Write margin notes, diagrams, or essay outlines here — or leave clean for printing & stylus notes…"
-            className="w-full flex-1 min-h-[620px] px-5 pt-0 pb-4 bg-transparent resize-none focus:outline-none text-[13px] leading-[28px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400/75 dark:placeholder:text-slate-500/65"
-          />
-        </aside>
+          {/* Custom Ratio Split Body (60% Notes / 40% Sheet by default) */}
+          <div
+            className={`flex flex-col md:flex-row ${
+              activeFlipped ? 'md:flex-row-reverse a4-split-row-flipped' : 'a4-split-row'
+            } items-stretch ${activeOrientation === 'landscape' ? 'min-h-[730px]' : 'min-h-[1080px]'}`}
+          >
+            {/* NOTES COLUMN (Default 60%, customizable 45%-80%) */}
+            <div
+              style={{ ['--split-w' as string]: `${activeRatio}%` }}
+              className="w-full md:w-[var(--split-w)] px-6 py-5 bg-white text-slate-900"
+            >
+              {children}
+            </div>
+
+            {/* Double-Line Notebook Margin Divider (matching reference image) */}
+            <div
+              aria-hidden="true"
+              className="h-[4px] md:h-auto md:w-[5px] shrink-0 bg-slate-200 border-y md:border-y-0 md:border-x border-slate-400"
+            />
+
+            {/* MARGIN SHEET COLUMN (Default 40%, customizable 20%-55%) */}
+            <aside
+              style={{ ['--sheet-w' as string]: `${sheetRatio}%` }}
+              className={`w-full md:w-[var(--sheet-w)] relative flex flex-col bg-white text-slate-900 ${marginPatternClass}`}
+            >
+              <div className="h-[28px] px-4 flex items-center justify-between print:hidden">
+                <span className="text-[10px] font-study-mono uppercase tracking-wider text-slate-400">
+                  {activePaperStyle} · {sheetRatio}% Sheet
+                </span>
+                {activeScratchpad.trim() && (
+                  <span className="text-[10px] font-study-mono text-slate-500">
+                    {activeScratchpad.trim().split(/\s+/).length}w
+                  </span>
+                )}
+              </div>
+
+              <textarea
+                value={activeScratchpad}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setLocalScratchpad(v);
+                  onMarginScratchpadChange?.(v);
+                }}
+                aria-label="Margin Study Sheet"
+                placeholder="Write your own line-sheet notes here…"
+                className="w-full flex-1 min-h-[960px] px-4 pt-0 pb-6 bg-transparent resize-none focus:outline-none text-[13.5px] leading-[28px] text-slate-900 placeholder:text-slate-300 print:placeholder:text-transparent"
+              />
+            </aside>
+          </div>
+        </div>
       </div>
     </div>
   );

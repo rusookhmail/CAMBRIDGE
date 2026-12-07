@@ -34,11 +34,29 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
   }, [document?.illustrated_note_json]);
 
+  const [notePatch, setNotePatch] = useState<Partial<CompiledNoteSpec>>({});
+  const [topicalPatch, setTopicalPatch] = useState<Partial<CompiledTopicalPack>>({});
+
+  useEffect(() => {
+    setNotePatch({});
+    setTopicalPatch({});
+  }, [document?.id]);
+
   const isTopicalPack = Boolean(
     parsedVisualSpec &&
       ((parsedVisualSpec as CompiledTopicalPack).kind === 'topical_pack' ||
         Array.isArray((parsedVisualSpec as CompiledTopicalPack).questions))
   );
+
+  const effectiveTopicalPack = useMemo<CompiledTopicalPack | null>(() => {
+    if (!parsedVisualSpec || !isTopicalPack) return null;
+    return { ...(parsedVisualSpec as CompiledTopicalPack), ...topicalPatch };
+  }, [parsedVisualSpec, isTopicalPack, topicalPatch]);
+
+  const effectiveNoteSpec = useMemo<CompiledNoteSpec | null>(() => {
+    if (!parsedVisualSpec || isTopicalPack) return null;
+    return { ...(parsedVisualSpec as CompiledNoteSpec), ...notePatch };
+  }, [parsedVisualSpec, isTopicalPack, notePatch]);
 
   useEffect(() => {
     if (!document) return;
@@ -78,7 +96,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4">
       <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden shadow-xl">
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
+        <div className="print:hidden flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
           <div className="min-w-0">
             <h3 className="text-lg font-semibold font-display text-slate-800 dark:text-slate-100 truncate">
               {document.title}
@@ -133,7 +151,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-6 py-2.5 bg-slate-100/75 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-slate-800">
+        <div className="print:hidden flex items-center justify-between px-6 py-2.5 bg-slate-100/75 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-slate-800">
           <div className="flex items-center gap-1 p-1 bg-slate-200/80/70 dark:bg-slate-800 rounded-lg">
             {parsedVisualSpec && (
               <button
@@ -144,7 +162,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
-                {isTopicalPack ? 'Topical Sticky-Note View' : 'Illustrated Spread'}
+                {isTopicalPack ? 'Topical A4 Sheet' : 'A4 Study Paper'}
               </button>
             )}
             {document.file_path && (
@@ -205,11 +223,19 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         <div className="flex-1 overflow-y-auto bg-slate-100/60 dark:bg-[#0D131A]">
           {tab === 'illustrated' && parsedVisualSpec && (
             <div className="p-5 sm:p-7 max-w-6xl mx-auto">
-              {isTopicalPack ? (
-                <TopicalPackCanvas pack={parsedVisualSpec as CompiledTopicalPack} />
-              ) : (
-                <IllustratedNoteCanvas spec={parsedVisualSpec as CompiledNoteSpec} />
-              )}
+              {effectiveTopicalPack ? (
+                <TopicalPackCanvas
+                  pack={effectiveTopicalPack}
+                  onSwitchTemplate={(templateId) => setTopicalPatch((p) => ({ ...p, templateId }))}
+                  onUpdatePack={(patch) => setTopicalPatch((p) => ({ ...p, ...patch }))}
+                />
+              ) : effectiveNoteSpec ? (
+                <IllustratedNoteCanvas
+                  spec={effectiveNoteSpec}
+                  onSwitchTemplate={(templateId) => setNotePatch((p) => ({ ...p, templateId }))}
+                  onUpdateSpec={(patch) => setNotePatch((p) => ({ ...p, ...patch }))}
+                />
+              ) : null}
             </div>
           )}
 
