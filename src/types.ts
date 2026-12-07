@@ -443,6 +443,26 @@ export interface NoteDiagramSpec {
   rightLabel?: string;
 }
 
+export type NotebookPaperStyle = 'lined' | 'graph' | 'dotted' | 'blank';
+
+export type NoteStickyKind =
+  | 'topical_question'
+  | 'specimen_question'
+  | 'examiner_report'
+  | 'economist_insight'
+  | 'mark_scheme';
+
+export interface NoteStickyItem {
+  id: string;
+  kind: NoteStickyKind;
+  title: string;
+  year?: string;
+  sourceLabel?: string;
+  content: string;
+  points: string[];
+  anchorSection?: 'definition' | 'primary' | 'mechanism' | 'determinants' | 'case_study' | 'examiner';
+}
+
 export interface CompiledNoteSpec {
   templateId: IllustratedTemplateId;
   chapterBadge: string;
@@ -504,6 +524,10 @@ export interface CompiledNoteSpec {
     strongCandidatesDoWell: string[];
     commonCandidatePitfalls: string[];
   };
+  stickyNotes?: NoteStickyItem[];
+  paperStyle?: NotebookPaperStyle;
+  splitFlipped?: boolean;
+  marginScratchpad?: string;
 }
 
 export type TopicalTemplateId =
@@ -541,6 +565,9 @@ export interface CompiledTopicalPack {
   yearCoverage: string;
   overviewSummary: string;
   questions: TopicalQuestionItem[];
+  paperStyle?: NotebookPaperStyle;
+  splitFlipped?: boolean;
+  marginScratchpad?: string;
 }
 
 export interface PaperMcqQuestion {

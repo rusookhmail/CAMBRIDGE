@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -126,6 +126,34 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [savingToFolder, setSavingToFolder] = useState(false);
   const [savedNotice, setSavedNotice] = useState<{ message: string; subjectId: string } | null>(null);
   const [compilerError, setCompilerError] = useState('');
+  const archiveSaveTimerRef = useRef<number | null>(null);
+
+  const persistArchiveSpecPatch = useCallback(
+    (note: StudyNote, nextSpec: CompiledNoteSpec | CompiledTopicalPack) => {
+      const updatedJson = JSON.stringify(nextSpec);
+      const updatedNote: StudyNote = { ...note, illustrated_note_json: updatedJson };
+      setSelectedNote(updatedNote);
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? updatedNote : n)));
+
+      if (archiveSaveTimerRef.current) {
+        window.clearTimeout(archiveSaveTimerRef.current);
+      }
+      archiveSaveTimerRef.current = window.setTimeout(() => {
+        apiFetch<StudyNote>(`/api/notes/${note.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            title: note.title,
+            content: note.content,
+            topic: note.topic,
+            category: note.category,
+            subject_id: note.subject_id,
+            illustrated_note_json: updatedJson,
+          }),
+        }).catch(() => undefined);
+      }, 350);
+    },
+    []
+  );
 
   useEffect(() => {
     setWorkspaceMode(initialMode);
@@ -984,12 +1012,50 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                               />
                             </div>
+
+                            {compiledSpec.stickyNotes && compiledSpec.stickyNotes.length > 0 && (
+                              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                  Pinned Sticky Notes ({compiledSpec.stickyNotes.length})
+                                </div>
+                                {compiledSpec.stickyNotes.map((sn, snIdx) => (
+                                  <div
+                                    key={sn.id || snIdx}
+                                    className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                                  >
+                                    <div className="font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-300 uppercase">
+                                      {sn.kind.replace('_', ' ')} {sn.year ? `· ${sn.year}` : ''}
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={sn.title}
+                                      onChange={(e) => {
+                                        const next = [...(compiledSpec.stickyNotes || [])];
+                                        next[snIdx] = { ...sn, title: e.target.value };
+                                        setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                      }}
+                                      className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-semibold"
+                                    />
+                                    <textarea
+                                      rows={2}
+                                      value={sn.content}
+                                      onChange={(e) => {
+                                        const next = [...(compiledSpec.stickyNotes || [])];
+                                        next[snIdx] = { ...sn, content: e.target.value };
+                                        setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                      }}
+                                      className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         ) : null
                       ) : (
                         <div className="space-y-2.5">
                           <div className="text-slate-500 dark:text-slate-400">
-                            Switch color template immediately without losing your compiled questions or text:
+                            Switch color template immediately without losing your compiled questions, 60/40 margin sheet, or text:
                           </div>
                           {compilerFlavor === 'topical'
                             ? TOPICAL_TEMPLATES.map((tpl) => (
@@ -1061,7 +1127,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                           placeholder={
                             compilerFlavor === 'topical'
                               ? 'e.g. Expand 2026 sticky note bullets, or switch to Sunset Berry…'
-                              : 'e.g. Change example to UK fuel duty, or switch to Exam Blueprint…'
+                              : 'e.g. Add a sticky note with a 2026 question or Economist statistic…'
                           }
                           className="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                         />
@@ -1084,9 +1150,17 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     <TopicalPackCanvas
                       pack={compiledTopicalPack}
                       onSwitchTemplate={handleSwitchTopicalTemplate}
+                      onUpdatePack={(patch) =>
+                        setCompiledTopicalPack((prev) => (prev ? { ...prev, ...patch } : prev))
+                      }
                     />
                   ) : compiledSpec ? (
-                    <IllustratedNoteCanvas spec={compiledSpec} />
+                    <IllustratedNoteCanvas
+                      spec={compiledSpec}
+                      onUpdateSpec={(patch) =>
+                        setCompiledSpec((prev) => (prev ? { ...prev, ...patch } : prev))
+                      }
+                    />
                   ) : null}
 
                   {previewLayout === 'full' && (
@@ -1362,9 +1436,22 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
                   {selectedParsedJson && archiveViewFormat === 'illustrated' ? (
                     selectedIsTopical && selectedTopicalPack ? (
-                      <TopicalPackCanvas pack={selectedTopicalPack} />
+                      <TopicalPackCanvas
+                        pack={selectedTopicalPack}
+                        onSwitchTemplate={(nextTpl) =>
+                          persistArchiveSpecPatch(selectedNote, { ...selectedTopicalPack, templateId: nextTpl })
+                        }
+                        onUpdatePack={(patch) =>
+                          persistArchiveSpecPatch(selectedNote, { ...selectedTopicalPack, ...patch })
+                        }
+                      />
                     ) : selectedNoteSpec ? (
-                      <IllustratedNoteCanvas spec={selectedNoteSpec} />
+                      <IllustratedNoteCanvas
+                        spec={selectedNoteSpec}
+                        onUpdateSpec={(patch) =>
+                          persistArchiveSpecPatch(selectedNote, { ...selectedNoteSpec, ...patch })
+                        }
+                      />
                     ) : (
                       <MarkdownView content={selectedNote.content} />
                     )

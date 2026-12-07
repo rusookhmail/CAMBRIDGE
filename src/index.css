@@ -115,3 +115,48 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+/* 40% Margin Notebook Paper Styles (Lined default, Graph, Dotted) */
+.notebook-paper-lined {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    rgba(148, 163, 184, 0.45) 27px,
+    rgba(148, 163, 184, 0.45) 28px
+  );
+  background-size: 100% 28px;
+}
+
+.dark .notebook-paper-lined {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    rgba(71, 85, 105, 0.52) 27px,
+    rgba(71, 85, 105, 0.52) 28px
+  );
+}
+
+.notebook-paper-graph {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.28) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .notebook-paper-graph {
+  background-image:
+    linear-gradient(to right, rgba(71, 85, 105, 0.42) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(71, 85, 105, 0.42) 1px, transparent 1px);
+}
+
+.notebook-paper-dotted {
+  background-image: radial-gradient(circle, rgba(100, 116, 139, 0.48) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+}
+
+.dark .notebook-paper-dotted {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.36) 1.25px, transparent 1.25px);
+}
+

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -12,7 +12,17 @@ import {
   Scale,
   X,
 } from 'lucide-react';
-import { CompiledNoteSpec, IllustratedTemplateId, NoteDiagramSpec } from '../types';
+import {
+  CompiledNoteSpec,
+  IllustratedTemplateId,
+  NoteDiagramSpec,
+  NoteStickyItem,
+} from '../types';
+import {
+  NotebookSplitShell,
+  TornPaperclipStickyNote,
+  stickyToneForKind,
+} from './NotebookSplitShell';
 
 export const ILLUSTRATED_TEMPLATES: {
   id: IllustratedTemplateId;
@@ -21,23 +31,23 @@ export const ILLUSTRATED_TEMPLATES: {
 }[] = [
   {
     id: 'textbook_spread',
-    name: 'Textbook Spread',
-    subtitle: '2-page revision book layout with colour-coded tables, charts, Scholar Lens & Cambridge Mark Scheme.',
+    name: 'Textbook Spread (60/40)',
+    subtitle: 'Clean Oxford-blue textbook notes with pinned torn sticky notes (60%) & lined/grid margin pad (40%).',
   },
   {
     id: 'concept_atlas',
-    name: 'Visual Concept Atlas',
-    subtitle: 'Deep midnight & jewel-toned visual diagram grid highlighting SVG charts and comparison matrices.',
+    name: 'Visual Concept Atlas (60/40)',
+    subtitle: 'Midnight jewel-toned diagrams & matrices (60%) paired beside switchable notebook margin paper (40%).',
   },
   {
     id: 'exam_blueprint',
-    name: 'Exam Blueprint',
-    subtitle: 'Mark-scheme & AO1/AO2/AO3 priority layout spotlighting indicative content and examiner pitfalls first.',
+    name: 'Exam Blueprint (60/40)',
+    subtitle: 'Mark-scheme & examiner-pitfall priority notes with sticky callouts (60%) + 40% study margin sheet.',
   },
   {
     id: 'cornell_dossier',
-    name: "Scholar's Cornell Dossier",
-    subtitle: 'Two-column cue + synthesis study sheet pairing formula cues beside deep mechanisms and case evidence.',
+    name: "Scholar's Cornell Dossier (60/40)",
+    subtitle: 'Warm editorial revision notes with sticky essay hooks & cues (60%) + flip-ready 40% margin sheet.',
   },
 ];
 
@@ -65,7 +75,7 @@ export const NoteDiagramSvg: React.FC<{ diagram?: NoteDiagramSpec; darkSurface?:
       className={`rounded-xl border p-3.5 space-y-2 ${
         darkSurface
           ? 'bg-[#0B121D] border-slate-700/80 text-slate-200'
-          : 'bg-white border-slate-200 text-slate-800'
+          : 'bg-white dark:bg-[#131C2B] border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -237,17 +247,95 @@ export const NoteDiagramSvg: React.FC<{ diagram?: NoteDiagramSpec; darkSurface?:
         </svg>
       )}
 
-      <p className={`text-[11px] leading-relaxed ${darkSurface ? 'text-slate-400' : 'text-slate-500'}`}>
+      <p className={`text-[11px] leading-relaxed ${darkSurface ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
         {diagram.caption}
       </p>
     </div>
   );
 };
 
-export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ spec }) => {
+interface IllustratedNoteCanvasProps {
+  spec: CompiledNoteSpec;
+  onUpdateSpec?: (patch: Partial<CompiledNoteSpec>) => void;
+}
+
+export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({ spec, onUpdateSpec }) => {
   const isAtlas = spec.templateId === 'concept_atlas';
   const isBlueprint = spec.templateId === 'exam_blueprint';
   const isCornell = spec.templateId === 'cornell_dossier';
+
+  // Ensure every compiled note displays authentic sticky notes across sections (even older saved notes without stickyNotes)
+  const resolvedStickies = useMemo<NoteStickyItem[]>(() => {
+    if (Array.isArray(spec.stickyNotes) && spec.stickyNotes.length > 0) {
+      return spec.stickyNotes;
+    }
+    const synthesized: NoteStickyItem[] = [];
+    if (spec.examinerNotesSection?.commonCandidatePitfalls?.length) {
+      synthesized.push({
+        id: 'auto-er',
+        kind: 'examiner_report',
+        title: 'Examiner Report Warning',
+        content: 'Key pitfalls flagged in Principal Examiner Reports on this topic:',
+        points: spec.examinerNotesSection.commonCandidatePitfalls.slice(0, 3),
+        anchorSection: 'primary',
+      });
+    }
+    if (spec.realWorldCaseStudy?.impactBullets?.length) {
+      synthesized.push({
+        id: 'auto-econ',
+        kind: 'economist_insight',
+        title: `Essay Evidence · ${spec.realWorldCaseStudy.title}`,
+        sourceLabel: spec.realWorldCaseStudy.subtitle,
+        content: 'Use these empirical anchor points in 8/12/20-mark evaluation essays:',
+        points: spec.realWorldCaseStudy.impactBullets.slice(0, 3),
+        anchorSection: 'case_study',
+      });
+    }
+    if (spec.examinerNotesSection?.markSchemeTable?.length) {
+      synthesized.push({
+        id: 'auto-ms',
+        kind: 'mark_scheme',
+        title: 'Cambridge Mark Scheme Triggers',
+        content: spec.examinerNotesSection.markSchemeTable[0]?.questionFocus || 'Key scoring triggers',
+        points: spec.examinerNotesSection.markSchemeTable.map(
+          (r) => `${r.questionFocus} [${r.marks}]: ${r.indicativeContent}`
+        ),
+        anchorSection: 'examiner',
+      });
+    }
+    return synthesized;
+  }, [spec]);
+
+  const stickiesFor = (anchor: NoteStickyItem['anchorSection']) =>
+    resolvedStickies.filter((s) => (s.anchorSection || 'primary') === anchor);
+
+  const renderAnchoredStickies = (
+    anchor: NoteStickyItem['anchorSection'],
+    tearFillClass: string,
+    holeFillClass: string,
+    forceSlate?: boolean
+  ) => {
+    const items = stickiesFor(anchor);
+    if (items.length === 0) return null;
+    return (
+      <div className="space-y-3 my-2">
+        {items.map((sn) => (
+          <TornPaperclipStickyNote
+            key={sn.id}
+            kind={sn.kind}
+            title={sn.title}
+            year={sn.year}
+            sourceLabel={sn.sourceLabel}
+            content={sn.content}
+            points={sn.points}
+            tone={forceSlate ? 'slate' : stickyToneForKind(sn.kind)}
+            tearFillClass={tearFillClass}
+            holeFillClass={holeFillClass}
+          />
+        ))}
+      </div>
+    );
+  };
 
   const TrendArrow = ({ trend }: { trend: 'up' | 'flat' | 'down' }) =>
     trend === 'up' ? (
@@ -258,49 +346,49 @@ export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ sp
       <ArrowRight className="w-4 h-4 text-sky-500 shrink-0" />
     );
 
-  // Template 2: Deep Midnight Concept Atlas
+  // Template 2: Deep Midnight Concept Atlas (60% Content / 40% Margin)
   if (isAtlas) {
+    const tearClass = 'fill-[#0B121D]';
+    const holeClass = 'bg-[#0B121D]';
     return (
-      <article className="rounded-2xl bg-[#0B121D] text-slate-100 border border-slate-700/80 p-6 sm:p-7 space-y-6 shadow-xl">
-        <header className="pb-5 border-b border-slate-800 flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-xs font-mono text-cyan-300">
-              {spec.subjectName} ({spec.subjectCode}) · {spec.chapterBadge}
+      <NotebookSplitShell
+        paperStyle={spec.paperStyle || 'lined'}
+        splitFlipped={Boolean(spec.splitFlipped)}
+        marginScratchpad={spec.marginScratchpad || ''}
+        onPaperStyleChange={(paperStyle) => onUpdateSpec?.({ paperStyle })}
+        onSplitFlippedChange={(splitFlipped) => onUpdateSpec?.({ splitFlipped })}
+        onMarginScratchpadChange={(marginScratchpad) => onUpdateSpec?.({ marginScratchpad })}
+        primarySheetClassName="bg-[#0B121D] text-slate-100"
+        marginSheetClassName="bg-[#FDFEFE] dark:bg-[#0D1522] text-slate-800 dark:text-slate-100"
+        headerBanner={
+          <header className="px-6 py-4 bg-gradient-to-r from-[#0B121D] via-[#101D33] to-[#0E293B] border-b border-slate-800 flex flex-wrap items-end justify-between gap-4 text-white">
+            <div className="space-y-0.5">
+              <div className="text-xs font-mono text-cyan-300">
+                Visual Concept Atlas · {spec.subjectName} ({spec.subjectCode}) · {spec.chapterBadge}
+              </div>
+              <h2 className="text-xl sm:text-2xl font-semibold font-display tracking-tight">
+                {spec.title}
+              </h2>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-semibold font-display text-white tracking-tight">
-              {spec.title}
-            </h2>
-          </div>
-          <div className="px-4 py-2 rounded-xl bg-cyan-500/15 border border-cyan-400/30 font-mono text-xs text-cyan-200">
-            {spec.formulaOrPrinciple}
-          </div>
-        </header>
+            <div className="px-3.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 font-mono text-xs text-cyan-200">
+              {spec.formulaOrPrinciple}
+            </div>
+          </header>
+        }
+      >
+        <div className="space-y-6">
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold font-display text-teal-300">
+              1. {spec.coreDefinitionTitle}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">{spec.coreDefinition}</p>
+            {renderAnchoredStickies('definition', tearClass, holeClass)}
+          </section>
 
-        <div className="p-4 rounded-xl bg-gradient-to-r from-teal-500/15 via-sky-500/10 to-indigo-500/15 border border-teal-400/25">
-          <div className="text-[11px] font-semibold text-teal-300 uppercase tracking-wider mb-1">
-            {spec.coreDefinitionTitle}
-          </div>
-          <p className="text-sm text-slate-100 leading-relaxed">{spec.coreDefinition}</p>
-        </div>
-
-        {/* Visual Diagrams & Nuance Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="space-y-3">
-            <h3 className="text-base font-semibold text-cyan-300">{spec.slopeOrNuanceCallout.title}</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">{spec.slopeOrNuanceCallout.summary}</p>
-            <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} darkSurface />
-            <ul className="space-y-1 text-xs text-slate-300">
-              {spec.slopeOrNuanceCallout.annotations.map((ann, i) => (
-                <li key={i} className="flex items-start gap-2">
-                  <Compass className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                  <span>{ann}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="space-y-4">
-            <h3 className="text-base font-semibold text-sky-300">{spec.primarySectionTitle}</h3>
+          <section className="space-y-3 pt-4 border-t border-slate-800">
+            <h3 className="text-base font-semibold font-display text-sky-300">
+              2. {spec.primarySectionTitle}
+            </h3>
             <p className="text-xs text-slate-300 leading-relaxed">{spec.primaryIntro}</p>
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-xs text-left">
@@ -326,34 +414,76 @@ export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ sp
                 </tbody>
               </table>
             </div>
-          </div>
-        </div>
+            {renderAnchoredStickies('primary', tearClass, holeClass)}
+          </section>
 
-        {/* Analytical Columns + Determinants */}
-        <div className="space-y-3 pt-2 border-t border-slate-800">
-          <h3 className="text-base font-semibold text-emerald-300">{spec.trOrMechanismSection.title}</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {spec.trOrMechanismSection.columns.map((col, idx) => (
-              <div key={idx} className="p-4 rounded-xl bg-[#111B2B] border border-slate-800 space-y-2">
-                <div className="flex items-center gap-2 font-semibold text-xs text-white">
-                  <TrendArrow trend={col.trend} />
-                  <span>{col.heading}</span>
+          <section className="space-y-3 pt-4 border-t border-slate-800">
+            <h3 className="text-base font-semibold font-display text-cyan-300">
+              3. {spec.slopeOrNuanceCallout.title}
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed">{spec.slopeOrNuanceCallout.summary}</p>
+            <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} darkSurface />
+            <ul className="space-y-1 text-xs text-slate-300">
+              {spec.slopeOrNuanceCallout.annotations.map((ann, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <Compass className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                  <span>{ann}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="space-y-3 pt-4 border-t border-slate-800">
+            <h3 className="text-base font-semibold font-display text-emerald-300">
+              4. {spec.trOrMechanismSection.title}
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {spec.trOrMechanismSection.columns.map((col, idx) => (
+                <div key={idx} className="p-3.5 rounded-xl bg-[#111B2B] border border-slate-800 space-y-2">
+                  <div className="flex items-center gap-2 font-semibold text-xs text-white">
+                    <TrendArrow trend={col.trend} />
+                    <span>{col.heading}</span>
+                  </div>
+                  <ul className="space-y-1 text-xs text-slate-300">
+                    {col.bullets.map((b, bi) => (
+                      <li key={bi}>• {b}</li>
+                    ))}
+                  </ul>
                 </div>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  {col.bullets.map((b, bi) => (
-                    <li key={bi}>• {b}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
+              ))}
+            </div>
+            {spec.trOrMechanismSection.diagram && (
+              <NoteDiagramSvg diagram={spec.trOrMechanismSection.diagram} darkSurface />
+            )}
+            {renderAnchoredStickies('mechanism', tearClass, holeClass)}
+          </section>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2 border-t border-slate-800">
-          <div className="space-y-3">
-            <h3 className="text-base font-semibold text-amber-300">{spec.realWorldCaseStudy.title}</h3>
+          <section className="space-y-3 pt-4 border-t border-slate-800">
+            <h3 className="text-base font-semibold font-display text-cyan-200">
+              5. {spec.determinantsSection.title}
+            </h3>
+            <div className="space-y-2">
+              {spec.determinantsSection.items.map((it, i) => (
+                <div key={i} className="p-3 rounded-xl bg-[#111B2B] border border-slate-800 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-white">{it.heading}</span>
+                    {it.contrastPair && (
+                      <span className="text-[10px] font-mono text-cyan-300">{it.contrastPair}</span>
+                    )}
+                  </div>
+                  <p className="text-slate-300">{it.explanation}</p>
+                </div>
+              ))}
+            </div>
+            {renderAnchoredStickies('determinants', tearClass, holeClass)}
+          </section>
+
+          <section className="space-y-3 pt-4 border-t border-slate-800">
+            <h3 className="text-base font-semibold font-display text-amber-300">
+              6. {spec.realWorldCaseStudy.title}
+            </h3>
             <p className="text-xs text-slate-300 leading-relaxed">{spec.realWorldCaseStudy.narrative}</p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {spec.realWorldCaseStudy.keyFigures.map((f, i) => (
                 <div key={i} className="p-2.5 rounded-lg bg-[#111B2B] border border-slate-800">
                   <div className="text-[11px] text-slate-400">{f.label}</div>
@@ -364,16 +494,17 @@ export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ sp
             {spec.realWorldCaseStudy.diagram && (
               <NoteDiagramSvg diagram={spec.realWorldCaseStudy.diagram} darkSurface />
             )}
-          </div>
+            {renderAnchoredStickies('case_study', tearClass, holeClass)}
+          </section>
 
-          <div className="space-y-4">
+          <section className="space-y-3 pt-4 border-t border-slate-800">
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-400/25 space-y-1.5">
-              <div className="text-xs font-semibold text-amber-300">{spec.scholarsLens.title}</div>
+              <div className="text-xs font-semibold text-amber-300">7. {spec.scholarsLens.title}</div>
               <p className="text-xs italic text-slate-100">“{spec.scholarsLens.quoteOrPrinciple}”</p>
               <p className="text-xs text-slate-300">{spec.scholarsLens.whyItMatters}</p>
             </div>
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-emerald-300">{spec.examinerNotesSection.title}</h3>
+              <h3 className="text-sm font-semibold text-emerald-300">8. {spec.examinerNotesSection.title}</h3>
               <div className="space-y-1.5 text-xs text-slate-300">
                 {spec.examinerNotesSection.commonCandidatePitfalls.map((p, i) => (
                   <div key={i} className="flex items-start gap-2">
@@ -383,283 +514,121 @@ export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ sp
                 ))}
               </div>
             </div>
-          </div>
+            {renderAnchoredStickies('examiner', tearClass, holeClass)}
+          </section>
         </div>
-      </article>
+      </NotebookSplitShell>
     );
   }
 
-  // Template 3: Cambridge Exam & Mark-Scheme Blueprint
+  // Template 3: Cambridge Exam & Mark-Scheme Blueprint (60% Content / 40% Margin)
   if (isBlueprint) {
+    const tearClass = 'fill-[#F8FAFC] dark:fill-[#0F1723]';
+    const holeClass = 'bg-[#F8FAFC] dark:bg-[#0F1723]';
     return (
-      <article className="rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1723] text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 p-6 sm:p-7 space-y-6 shadow-md">
-        <header className="pb-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-mono text-teal-700 dark:text-teal-400">
-              Cambridge Mark-Scheme Blueprint · {spec.subjectName} ({spec.subjectCode}) · {spec.chapterBadge}
+      <NotebookSplitShell
+        paperStyle={spec.paperStyle || 'lined'}
+        splitFlipped={Boolean(spec.splitFlipped)}
+        marginScratchpad={spec.marginScratchpad || ''}
+        onPaperStyleChange={(paperStyle) => onUpdateSpec?.({ paperStyle })}
+        onSplitFlippedChange={(splitFlipped) => onUpdateSpec?.({ splitFlipped })}
+        onMarginScratchpadChange={(marginScratchpad) => onUpdateSpec?.({ marginScratchpad })}
+        primarySheetClassName="bg-[#F8FAFC] dark:bg-[#0F1723] text-slate-800 dark:text-slate-100"
+        marginSheetClassName="bg-white dark:bg-[#0B111B] text-slate-800 dark:text-slate-100"
+        headerBanner={
+          <header className="px-6 py-4 bg-gradient-to-r from-teal-800 via-teal-700 to-emerald-600 text-white flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-mono text-teal-100">
+                Cambridge Exam Blueprint · {spec.subjectName} ({spec.subjectCode}) · {spec.chapterBadge}
+              </div>
+              <h2 className="text-xl sm:text-2xl font-semibold font-display mt-0.5">{spec.title}</h2>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-semibold font-display mt-0.5">{spec.title}</h2>
-          </div>
-          <div className="px-3.5 py-2 rounded-xl bg-teal-700 text-white dark:bg-teal-500 dark:text-slate-950 font-mono text-xs font-medium">
-            {spec.formulaOrPrinciple}
-          </div>
-        </header>
-
-        {/* Official Mark Scheme & Pitfalls TOP Priority */}
-        <section className="rounded-xl bg-slate-100/80 dark:bg-[#141F2E] border border-slate-200 dark:border-slate-700/80 p-5 space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-teal-800 dark:text-teal-300">
-            <Award className="w-4 h-4" />
-            <span>{spec.examinerNotesSection.title}</span>
-          </div>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-200/80 dark:bg-slate-900">
-                <tr>
-                  <th className="px-3 py-2 font-semibold">Question Focus</th>
-                  <th className="px-3 py-2 font-semibold">Indicative Content & AO Levels</th>
-                  <th className="px-3 py-2 font-semibold text-right">Marks</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#0D141F]">
-                {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
-                  <tr key={idx}>
-                    <td className="px-3 py-2 font-medium align-top">{row.questionFocus}</td>
-                    <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.indicativeContent}</td>
-                    <td className="px-3 py-2 font-mono text-right align-top tabular-nums">{row.marks}</td>
+            <div className="px-3.5 py-1.5 rounded-lg bg-white/15 font-mono text-xs font-medium">
+              {spec.formulaOrPrinciple}
+            </div>
+          </header>
+        }
+      >
+        <div className="space-y-6">
+          {/* 1. Official Mark Scheme & Pitfalls TOP Priority */}
+          <section className="rounded-xl bg-white dark:bg-[#141F2E] border border-slate-200 dark:border-slate-700/80 p-4 space-y-3.5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-teal-800 dark:text-teal-300">
+              <Award className="w-4 h-4" />
+              <span>1. {spec.examinerNotesSection.title}</span>
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-200/80 dark:bg-slate-900">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Question Focus</th>
+                    <th className="px-3 py-2 font-semibold">Indicative Content & AO Levels</th>
+                    <th className="px-3 py-2 font-semibold text-right">Marks</th>
                   </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#0D141F]">
+                  {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2 font-medium align-top">{row.questionFocus}</td>
+                      <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.indicativeContent}</td>
+                      <td className="px-3 py-2 font-mono text-right align-top tabular-nums">{row.marks}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5">
+                <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  What Strong Candidates Do Well
+                </div>
+                {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
+                  <div key={i} className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                    <span>{item}</span>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="space-y-1.5">
-              <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                What Strong Candidates Do Well
               </div>
-              {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                  <span>{item}</span>
+              <div className="space-y-1.5">
+                <div className="font-semibold text-rose-700 dark:text-rose-400">
+                  Common Candidate Pitfalls
                 </div>
-              ))}
-            </div>
-            <div className="space-y-1.5">
-              <div className="font-semibold text-rose-700 dark:text-rose-400">
-                Common Candidate Pitfalls
-              </div>
-              {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <X className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
-                  <span>{item}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Core Knowledge + Diagram + Evaluation Evidence */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-sky-500/10 border border-sky-500/25 space-y-1.5">
-              <div className="text-xs font-semibold text-sky-700 dark:text-sky-300">
-                {spec.coreDefinitionTitle}
-              </div>
-              <p className="text-xs leading-relaxed">{spec.coreDefinition}</p>
-            </div>
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold">{spec.determinantsSection.title}</h3>
-              <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                {spec.determinantsSection.items.map((it, idx) => (
-                  <div key={idx} className="py-2 text-xs">
-                    <span className="font-semibold">{it.heading}: </span>
-                    <span className="text-slate-600 dark:text-slate-300">{it.explanation}</span>
+                {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
+                  <div key={i} className="flex items-start gap-2">
+                    <X className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                    <span>{item}</span>
                   </div>
                 ))}
               </div>
             </div>
-          </div>
+            {renderAnchoredStickies('examiner', tearClass, holeClass)}
+          </section>
 
-          <div className="space-y-4">
-            <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
-            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2 text-xs">
-              <div className="font-semibold text-amber-800 dark:text-amber-300">
-                Evaluation Case Evidence: {spec.realWorldCaseStudy.title}
-              </div>
-              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                {spec.realWorldCaseStudy.narrative}
-              </p>
-              <div className="flex flex-wrap gap-4 pt-1">
-                {spec.realWorldCaseStudy.keyFigures.map((fig, i) => (
-                  <span key={i} className="font-mono">
-                    <strong>{fig.label}:</strong> {fig.value}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </article>
-    );
-  }
-
-  // Template 4: Scholar's Cornell Dossier
-  if (isCornell) {
-    return (
-      <article className="rounded-2xl bg-[#FCFBF7] dark:bg-[#12161E] text-slate-800 dark:text-slate-100 border border-amber-200/80 dark:border-slate-800 p-6 sm:p-7 space-y-6 shadow-md">
-        <header className="pb-4 border-b border-amber-200/80 dark:border-slate-800 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="text-xs font-mono text-amber-800 dark:text-amber-300">
-              Scholar&apos;s Cornell Dossier · {spec.subjectName} ({spec.subjectCode})
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-semibold font-display mt-0.5">
-              {spec.chapterBadge}: {spec.title}
-            </h2>
-          </div>
-          <div className="text-xs font-mono text-slate-600 dark:text-slate-300">
-            {spec.formulaOrPrinciple}
-          </div>
-        </header>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Cue Column (4 cols) */}
-          <aside className="lg:col-span-4 space-y-5 lg:pr-5 lg:border-r border-amber-200/80 dark:border-slate-800">
-            <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-amber-900 dark:text-amber-300">
-                {spec.coreDefinitionTitle}
-              </div>
-              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                {spec.coreDefinition}
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-amber-900 dark:text-amber-300">
-                Key Classifications
-              </div>
-              {spec.classificationTable.rows.map((r, i) => (
-                <div key={i} className="text-xs py-1.5 border-b border-amber-100 dark:border-slate-800">
-                  <div className="font-mono font-semibold">{r[0]} — {r[1]}</div>
-                  <div className="text-slate-600 dark:text-slate-400">{r[2]}</div>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-amber-100/70 dark:bg-amber-950/30 border border-amber-300/60 dark:border-amber-700/40 space-y-1.5 text-xs">
-              <div className="font-semibold text-amber-900 dark:text-amber-300">{spec.scholarsLens.title}</div>
-              <p className="italic">“{spec.scholarsLens.quoteOrPrinciple}”</p>
-              <p className="text-slate-600 dark:text-slate-300">{spec.scholarsLens.whyItMatters}</p>
-            </div>
-          </aside>
-
-          {/* Main Notes Column (8 cols) */}
-          <div className="lg:col-span-8 space-y-5">
-            <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
-
-            <div className="space-y-2">
-              <h3 className="text-base font-semibold font-display">{spec.trOrMechanismSection.title}</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {spec.trOrMechanismSection.columns.map((c, i) => (
-                  <div key={i} className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
-                    <div className="font-semibold flex items-center gap-1.5">
-                      <TrendArrow trend={c.trend} />
-                      {c.heading}
-                    </div>
-                    {c.bullets.map((b, bi) => (
-                      <div key={bi} className="text-slate-600 dark:text-slate-300">• {b}</div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="text-base font-semibold font-display">{spec.determinantsSection.title}</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {spec.determinantsSection.items.map((it, i) => (
-                  <div key={i} className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1">
-                    <div className="font-semibold">{it.heading}</div>
-                    <p className="text-slate-600 dark:text-slate-300">{it.explanation}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-teal-600/10 border border-teal-500/25 text-xs space-y-1.5">
-              <div className="font-semibold text-teal-800 dark:text-teal-300">
-                Real-World Synthesis: {spec.realWorldCaseStudy.title}
-              </div>
-              <p className="text-slate-700 dark:text-slate-300">{spec.realWorldCaseStudy.narrative}</p>
-            </div>
-          </div>
-        </div>
-      </article>
-    );
-  }
-
-  // Template 1 (Default): Cambridge Double-Page Textbook Spread (Inspired directly by reference attachment)
-  return (
-    <article className="rounded-2xl bg-[#FBFDFE] text-slate-800 border border-slate-300/80 shadow-xl overflow-hidden">
-      {/* Book Spread Top Header */}
-      <div className="bg-gradient-to-r from-[#0F4C81] via-[#1565A8] to-[#0D7490] px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-[11px] font-mono text-sky-100/90">
-            Cambridge International AS Level · {spec.subjectName} ({spec.subjectCode})
-          </div>
-          <h2 className="text-xl sm:text-2xl font-bold font-display tracking-tight">
-            {spec.chapterBadge}: {spec.title}
-          </h2>
-        </div>
-        <span className="text-xs font-mono text-sky-100 bg-white/15 px-3 py-1 rounded-lg">
-          Double-Page Revision Spread
-        </span>
-      </div>
-
-      {/* Open Two-Page Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-300/80">
-        {/* LEFT PAGE */}
-        <div className="p-5 sm:p-6 space-y-5 bg-[#FAFBFD]">
-          {/* Core Syllabus Definition & Formula Box */}
-          <div className="rounded-xl overflow-hidden border border-sky-200 bg-sky-50/70">
-            <div className="bg-[#1D70B8] text-white px-4 py-2 text-xs font-bold tracking-wide flex items-center gap-2">
-              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>{spec.coreDefinitionTitle}</span>
-            </div>
-            <div className="p-4 space-y-2.5 text-center">
-              <p className="text-xs text-slate-700 leading-relaxed">{spec.coreDefinition}</p>
-              <div className="inline-block px-4 py-2 rounded-lg bg-white border border-sky-200 font-mono text-xs sm:text-sm font-bold text-[#0F4C81]">
-                {spec.formulaOrPrinciple}
-              </div>
-            </div>
-          </div>
-
-          {/* Section 1 + Classification Table */}
-          <section className="space-y-2.5">
-            <h3 className="text-sm sm:text-base font-bold font-display text-slate-900">
-              {spec.primarySectionTitle}
+          {/* 2. Core Syllabus Definition & Classifications */}
+          <section className="space-y-3">
+            <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+              2. {spec.coreDefinitionTitle}
             </h3>
-            <p className="text-xs text-slate-600 leading-relaxed">{spec.primaryIntro}</p>
-
-            <div className="overflow-x-auto rounded-lg border border-slate-300">
-              <table className="w-full text-[11px] text-left">
-                <thead>
-                  <tr className="bg-[#1D70B8] text-white">
+            <p className="text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+              {spec.coreDefinition}
+            </p>
+            {renderAnchoredStickies('definition', tearClass, holeClass)}
+            <p className="text-xs text-slate-600 dark:text-slate-300">{spec.primaryIntro}</p>
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-teal-700 text-white">
+                  <tr>
                     {spec.classificationTable.headers.map((h, i) => (
-                      <th key={i} className="px-2.5 py-2 font-semibold">
+                      <th key={i} className="px-3 py-2 font-semibold">
                         {h}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
-                  {spec.classificationTable.rows.map((row, rIdx) => (
-                    <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-slate-50/80' : ''}>
-                      {row.map((cell, cIdx) => (
-                        <td
-                          key={cIdx}
-                          className={`px-2.5 py-1.5 ${
-                            cIdx === 0 ? 'font-mono font-semibold text-slate-800' : 'text-slate-700'
-                          }`}
-                        >
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#0D141F]">
+                  {spec.classificationTable.rows.map((r, idx) => (
+                    <tr key={idx}>
+                      {r.map((cell, ci) => (
+                        <td key={ci} className="px-3 py-2">
                           {cell}
                         </td>
                       ))}
@@ -668,176 +637,434 @@ export const IllustratedNoteCanvas: React.FC<{ spec: CompiledNoteSpec }> = ({ sp
                 </tbody>
               </table>
             </div>
+            {renderAnchoredStickies('primary', tearClass, holeClass)}
           </section>
 
-          {/* Slope vs Elasticity / Nuance Diagram Callout */}
-          <section className="space-y-2">
-            <h4 className="text-sm font-bold font-display text-slate-900">
-              {spec.slopeOrNuanceCallout.title}
-            </h4>
-            <p className="text-xs text-slate-600 leading-relaxed">{spec.slopeOrNuanceCallout.summary}</p>
+          {/* 3. Diagram & Determinants */}
+          <section className="space-y-3">
+            <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+              3. {spec.slopeOrNuanceCallout.title}
+            </h3>
             <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-700">
-              {spec.slopeOrNuanceCallout.annotations.map((ann, idx) => (
-                <li key={idx} className="flex items-start gap-1.5">
-                  <span className="font-bold text-teal-700">•</span>
-                  <span>{ann}</span>
-                </li>
-              ))}
-            </ul>
+            {renderAnchoredStickies('mechanism', tearClass, holeClass)}
           </section>
 
-          {/* Section 2: Analytical Comparison Columns + Optional Diagram */}
-          <section className="space-y-3 pt-2 border-t border-slate-200">
-            <h3 className="text-sm sm:text-base font-bold font-display text-slate-900">
-              {spec.trOrMechanismSection.title}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {spec.trOrMechanismSection.columns.map((col, idx) => (
-                <div
-                  key={idx}
-                  className="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5"
-                >
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-900">
-                    <TrendArrow trend={col.trend} />
-                    <span>{col.heading}</span>
-                  </div>
-                  <ul className="space-y-1 text-[11px] text-slate-600 leading-snug">
-                    {col.bullets.map((b, bi) => (
-                      <li key={bi}>• {b}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-            {spec.trOrMechanismSection.diagram && (
-              <NoteDiagramSvg diagram={spec.trOrMechanismSection.diagram} />
-            )}
-          </section>
-        </div>
-
-        {/* RIGHT PAGE */}
-        <div className="p-5 sm:p-6 space-y-5 bg-[#FAFBFD]">
-          {/* Section 3: Determinants & Contrast Pairs */}
           <section className="space-y-2.5">
-            <h3 className="text-sm sm:text-base font-bold font-display text-slate-900">
-              {spec.determinantsSection.title}
+            <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+              4. {spec.determinantsSection.title}
             </h3>
-            <div className="space-y-2.5">
-              {spec.determinantsSection.items.map((item, idx) => (
-                <div key={idx} className="p-3 rounded-lg bg-white border border-slate-200 space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900">• {item.heading}</span>
-                    {item.contrastPair && (
-                      <span className="text-[10px] font-mono text-teal-700 bg-teal-50 px-2 py-0.5 rounded">
-                        {item.contrastPair}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">{item.explanation}</p>
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {spec.determinantsSection.items.map((it, idx) => (
+                <div key={idx} className="py-2 text-xs">
+                  <span className="font-semibold">{it.heading}: </span>
+                  <span className="text-slate-600 dark:text-slate-300">{it.explanation}</span>
                 </div>
               ))}
             </div>
+            {renderAnchoredStickies('determinants', tearClass, holeClass)}
           </section>
 
-          {/* Section 4: Real-World Example Box */}
-          <section className="rounded-xl border border-emerald-200 bg-emerald-50/45 p-4 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold font-display text-emerald-950 flex items-center gap-1.5">
-                  <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>{spec.realWorldCaseStudy.title}</span>
-                </h3>
-                <div className="text-[11px] font-medium text-emerald-800">{spec.realWorldCaseStudy.subtitle}</div>
-              </div>
+          {/* 5. Evaluation Evidence */}
+          <section className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-4 space-y-2 text-xs">
+            <div className="font-semibold text-amber-800 dark:text-amber-300">
+              5. Evaluation Case Evidence: {spec.realWorldCaseStudy.title}
             </div>
-            <p className="text-xs text-slate-700 leading-relaxed">{spec.realWorldCaseStudy.narrative}</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {spec.realWorldCaseStudy.keyFigures.map((fig, idx) => (
-                <div key={idx} className="p-2 rounded-lg bg-white border border-emerald-200">
-                  <div className="text-[10px] text-slate-500">{fig.label}</div>
-                  <div className="font-mono text-xs font-bold text-emerald-800 tabular-nums">{fig.value}</div>
-                </div>
-              ))}
-            </div>
-            <ul className="space-y-1 text-[11px] text-slate-700">
-              {spec.realWorldCaseStudy.impactBullets.map((b, i) => (
-                <li key={i}>• {b}</li>
-              ))}
-            </ul>
-            {spec.realWorldCaseStudy.diagram && (
-              <NoteDiagramSvg diagram={spec.realWorldCaseStudy.diagram} />
-            )}
-          </section>
-
-          {/* Heritage Parchment Scholar's Lens Callout */}
-          <section className="rounded-xl border border-amber-300/90 bg-[#FDF6E7] p-4 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-              <Scale className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>{spec.scholarsLens.title}</span>
-            </div>
-            <blockquote className="text-xs italic text-amber-950/90 leading-relaxed">
-              “{spec.scholarsLens.quoteOrPrinciple}”
-            </blockquote>
-            <p className="text-[11px] text-amber-900/90 leading-relaxed">
-              <span className="font-bold">Why It Matters: </span>
-              {spec.scholarsLens.whyItMatters}
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              {spec.realWorldCaseStudy.narrative}
             </p>
-          </section>
-
-          {/* Section 6: Official Cambridge Mark Scheme & Principal Examiner Notes */}
-          <section className="rounded-xl border border-slate-300 bg-slate-100/80 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
-              <FileCheck2 className="w-4 h-4 text-[#1D70B8] shrink-0" />
-              <span>{spec.examinerNotesSection.title}</span>
+            <div className="flex flex-wrap gap-4 pt-1">
+              {spec.realWorldCaseStudy.keyFigures.map((fig, i) => (
+                <span key={i} className="font-mono">
+                  <strong>{fig.label}:</strong> {fig.value}
+                </span>
+              ))}
             </div>
-
-            <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
-              <table className="w-full text-[11px] text-left">
-                <thead className="bg-slate-200/80 text-slate-800">
-                  <tr>
-                    <th className="px-2.5 py-1.5 font-semibold">Focus</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Indicative Content</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">Marks</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
-                    <tr key={idx}>
-                      <td className="px-2.5 py-1.5 font-semibold align-top">{row.questionFocus}</td>
-                      <td className="px-2.5 py-1.5 text-slate-700">{row.indicativeContent}</td>
-                      <td className="px-2.5 py-1.5 font-mono text-right align-top tabular-nums">
-                        {row.marks}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
-              <div className="space-y-1">
-                <div className="font-bold text-emerald-800">What Strong Candidates Did Well</div>
-                {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
-                  <div key={i} className="flex items-start gap-1.5 text-slate-700">
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-1">
-                <div className="font-bold text-rose-800">Common Candidate Pitfalls</div>
-                {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
-                  <div key={i} className="flex items-start gap-1.5 text-slate-700">
-                    <X className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            {renderAnchoredStickies('case_study', tearClass, holeClass)}
           </section>
         </div>
-      </div>
-    </article>
+      </NotebookSplitShell>
+    );
+  }
+
+  // Template 4: Scholar's Cornell Dossier (60% Content / 40% Margin)
+  if (isCornell) {
+    const tearClass = 'fill-[#FCFBF7] dark:fill-[#12161E]';
+    const holeClass = 'bg-[#FCFBF7] dark:bg-[#12161E]';
+    return (
+      <NotebookSplitShell
+        paperStyle={spec.paperStyle || 'lined'}
+        splitFlipped={Boolean(spec.splitFlipped)}
+        marginScratchpad={spec.marginScratchpad || ''}
+        onPaperStyleChange={(paperStyle) => onUpdateSpec?.({ paperStyle })}
+        onSplitFlippedChange={(splitFlipped) => onUpdateSpec?.({ splitFlipped })}
+        onMarginScratchpadChange={(marginScratchpad) => onUpdateSpec?.({ marginScratchpad })}
+        primarySheetClassName="bg-[#FCFBF7] dark:bg-[#12161E] text-slate-800 dark:text-slate-100"
+        marginSheetClassName="bg-[#FFFDF9] dark:bg-[#0D1118] text-slate-800 dark:text-slate-100"
+        headerBanner={
+          <header className="px-6 py-4 bg-gradient-to-r from-amber-800 via-amber-700 to-orange-600 text-white flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="text-xs font-mono text-amber-100">
+                Scholar&apos;s Cornell Dossier · {spec.subjectName} ({spec.subjectCode})
+              </div>
+              <h2 className="text-xl sm:text-2xl font-semibold font-display mt-0.5">
+                {spec.chapterBadge}: {spec.title}
+              </h2>
+            </div>
+            <div className="text-xs font-mono bg-white/15 px-3 py-1 rounded-lg">
+              {spec.formulaOrPrinciple}
+            </div>
+          </header>
+        }
+      >
+        <div className="space-y-6">
+          <section className="space-y-2">
+            <h3 className="text-base font-bold font-display text-amber-950 dark:text-amber-300">
+              1. {spec.coreDefinitionTitle}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+              {spec.coreDefinition}
+            </p>
+            {renderAnchoredStickies('definition', tearClass, holeClass)}
+          </section>
+
+          <section className="space-y-2.5 pt-3 border-t border-amber-200/70 dark:border-slate-800">
+            <h3 className="text-base font-bold font-display text-amber-950 dark:text-amber-300">
+              2. {spec.primarySectionTitle}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">{spec.primaryIntro}</p>
+            <div className="space-y-1.5">
+              {spec.classificationTable.rows.map((r, i) => (
+                <div key={i} className="text-xs py-1.5 border-b border-amber-100 dark:border-slate-800">
+                  <span className="font-mono font-semibold">{r[0]} — {r[1]}: </span>
+                  <span className="text-slate-600 dark:text-slate-300">{r[2]}</span>
+                </div>
+              ))}
+            </div>
+            {renderAnchoredStickies('primary', tearClass, holeClass)}
+          </section>
+
+          <section className="space-y-3 pt-3 border-t border-amber-200/70 dark:border-slate-800">
+            <h3 className="text-base font-bold font-display">3. {spec.trOrMechanismSection.title}</h3>
+            <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {spec.trOrMechanismSection.columns.map((c, i) => (
+                <div key={i} className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <TrendArrow trend={c.trend} />
+                    {c.heading}
+                  </div>
+                  {c.bullets.map((b, bi) => (
+                    <div key={bi} className="text-slate-600 dark:text-slate-300">• {b}</div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {renderAnchoredStickies('mechanism', tearClass, holeClass)}
+          </section>
+
+          <section className="space-y-2.5 pt-3 border-t border-amber-200/70 dark:border-slate-800">
+            <h3 className="text-base font-bold font-display">4. {spec.determinantsSection.title}</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {spec.determinantsSection.items.map((it, i) => (
+                <div key={i} className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1">
+                  <div className="font-semibold">{it.heading}</div>
+                  <p className="text-slate-600 dark:text-slate-300">{it.explanation}</p>
+                </div>
+              ))}
+            </div>
+            {renderAnchoredStickies('determinants', tearClass, holeClass)}
+          </section>
+
+          <section className="p-4 rounded-xl bg-teal-600/10 border border-teal-500/25 text-xs space-y-1.5">
+            <div className="font-semibold text-teal-800 dark:text-teal-300">
+              5. Real-World Synthesis: {spec.realWorldCaseStudy.title}
+            </div>
+            <p className="text-slate-700 dark:text-slate-300">{spec.realWorldCaseStudy.narrative}</p>
+            {renderAnchoredStickies('case_study', tearClass, holeClass)}
+          </section>
+
+          <section className="p-3.5 rounded-xl bg-amber-100/70 dark:bg-amber-950/30 border border-amber-300/60 dark:border-amber-700/40 space-y-1.5 text-xs">
+            <div className="font-semibold text-amber-900 dark:text-amber-300">6. {spec.scholarsLens.title}</div>
+            <p className="italic">“{spec.scholarsLens.quoteOrPrinciple}”</p>
+            <p className="text-slate-600 dark:text-slate-300">{spec.scholarsLens.whyItMatters}</p>
+            {renderAnchoredStickies('examiner', tearClass, holeClass)}
+          </section>
+        </div>
+      </NotebookSplitShell>
+    );
+  }
+
+  // Template 1 (Default): Classic 60/40 Textbook Notebook Sheet (matching the exact reference attachment look & feel)
+  const defaultTearClass = 'fill-white dark:fill-[#0F1723]';
+  const defaultHoleClass = 'bg-white dark:bg-[#0F1723]';
+
+  return (
+    <NotebookSplitShell
+      paperStyle={spec.paperStyle || 'lined'}
+      splitFlipped={Boolean(spec.splitFlipped)}
+      marginScratchpad={spec.marginScratchpad || ''}
+      onPaperStyleChange={(paperStyle) => onUpdateSpec?.({ paperStyle })}
+      onSplitFlippedChange={(splitFlipped) => onUpdateSpec?.({ splitFlipped })}
+      onMarginScratchpadChange={(marginScratchpad) => onUpdateSpec?.({ marginScratchpad })}
+      primarySheetClassName="bg-white dark:bg-[#0F1723] text-slate-900 dark:text-slate-100"
+      marginSheetClassName="bg-white dark:bg-[#0C131E] text-slate-900 dark:text-slate-100"
+      headerBanner={
+        <div className="bg-gradient-to-r from-[#0F4C81] via-[#1565A8] to-[#0D7490] px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-mono text-sky-100/90">
+              Cambridge International AS Level · {spec.subjectName} ({spec.subjectCode})
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold font-display tracking-tight">
+              {spec.chapterBadge}: {spec.title}
+            </h2>
+          </div>
+          <span className="text-xs font-mono text-sky-100 bg-white/15 px-3 py-1 rounded-lg">
+            60 / 40 Notebook Sheet
+          </span>
+        </div>
+      }
+    >
+      <article className="space-y-6">
+        {/* 1. Core Syllabus Definition & Formula */}
+        <section className="space-y-2.5">
+          <h3 className="text-base sm:text-lg font-bold font-display text-slate-900 dark:text-white flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-[#1D70B8] dark:text-sky-400 shrink-0" />
+            <span>1. {spec.coreDefinitionTitle}</span>
+          </h3>
+          <p className="text-xs sm:text-[13.5px] text-slate-800 dark:text-slate-200 leading-relaxed">
+            {spec.coreDefinition}
+          </p>
+          <div className="inline-block px-3.5 py-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 font-mono text-xs font-bold text-[#0F4C81] dark:text-sky-300">
+            {spec.formulaOrPrinciple}
+          </div>
+          {renderAnchoredStickies('definition', defaultTearClass, defaultHoleClass)}
+        </section>
+
+        {/* 2. Primary Understanding & Classification Table */}
+        <section className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+          <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+            2. {spec.primarySectionTitle}
+          </h3>
+          <p className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed">
+            {spec.primaryIntro}
+          </p>
+
+          <div className="overflow-x-auto rounded-lg border border-slate-300 dark:border-slate-700">
+            <table className="w-full text-[11px] sm:text-xs text-left">
+              <thead>
+                <tr className="bg-[#1D70B8] text-white">
+                  {spec.classificationTable.headers.map((h, i) => (
+                    <th key={i} className="px-2.5 py-2 font-semibold">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#131C2B]">
+                {spec.classificationTable.rows.map((row, rIdx) => (
+                  <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-slate-50/80 dark:bg-slate-900/40' : ''}>
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className={`px-2.5 py-1.5 ${
+                          cIdx === 0
+                            ? 'font-mono font-semibold text-slate-900 dark:text-slate-100'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {renderAnchoredStickies('primary', defaultTearClass, defaultHoleClass)}
+        </section>
+
+        {/* 3. Slope vs Elasticity / Nuance & Visual Diagram */}
+        <section className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+          <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+            3. {spec.slopeOrNuanceCallout.title}
+          </h3>
+          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+            {spec.slopeOrNuanceCallout.summary}
+          </p>
+          <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
+            {spec.slopeOrNuanceCallout.annotations.map((ann, idx) => (
+              <li key={idx} className="flex items-start gap-1.5">
+                <span className="font-bold text-teal-700 dark:text-teal-400">•</span>
+                <span>{ann}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* 4. Analytical Mechanism / 3-Column Comparison */}
+        <section className="space-y-3 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+          <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+            4. {spec.trOrMechanismSection.title}
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {spec.trOrMechanismSection.columns.map((col, idx) => (
+              <div
+                key={idx}
+                className="p-3 rounded-lg bg-slate-50 dark:bg-[#131C2B] border border-slate-200 dark:border-slate-800 space-y-1.5"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-900 dark:text-white">
+                  <TrendArrow trend={col.trend} />
+                  <span>{col.heading}</span>
+                </div>
+                <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  {col.bullets.map((b, bi) => (
+                    <li key={bi}>• {b}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          {spec.trOrMechanismSection.diagram && (
+            <NoteDiagramSvg diagram={spec.trOrMechanismSection.diagram} />
+          )}
+          {renderAnchoredStickies('mechanism', defaultTearClass, defaultHoleClass)}
+        </section>
+
+        {/* 5. Determinants & Contrast Pairs */}
+        <section className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+          <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+            5. {spec.determinantsSection.title}
+          </h3>
+          <div className="space-y-2">
+            {spec.determinantsSection.items.map((item, idx) => (
+              <div
+                key={idx}
+                className="p-3 rounded-lg bg-slate-50 dark:bg-[#131C2B] border border-slate-200 dark:border-slate-800 space-y-1"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">• {item.heading}</span>
+                  {item.contrastPair && (
+                    <span className="text-[10px] font-mono text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 px-2 py-0.5 rounded">
+                      {item.contrastPair}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{item.explanation}</p>
+              </div>
+            ))}
+          </div>
+          {renderAnchoredStickies('determinants', defaultTearClass, defaultHoleClass)}
+        </section>
+
+        {/* 6. Real-World Case Study / Economist Essay Context */}
+        <section className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/45 dark:bg-emerald-950/20 p-4 space-y-3">
+          <div>
+            <h3 className="text-sm font-bold font-display text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
+              <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>6. {spec.realWorldCaseStudy.title}</span>
+            </h3>
+            <div className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+              {spec.realWorldCaseStudy.subtitle}
+            </div>
+          </div>
+          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+            {spec.realWorldCaseStudy.narrative}
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {spec.realWorldCaseStudy.keyFigures.map((fig, idx) => (
+              <div key={idx} className="p-2 rounded-lg bg-white dark:bg-[#131C2B] border border-emerald-200 dark:border-emerald-900/60">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">{fig.label}</div>
+                <div className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                  {fig.value}
+                </div>
+              </div>
+            ))}
+          </div>
+          <ul className="space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
+            {spec.realWorldCaseStudy.impactBullets.map((b, i) => (
+              <li key={i}>• {b}</li>
+            ))}
+          </ul>
+          {spec.realWorldCaseStudy.diagram && (
+            <NoteDiagramSvg diagram={spec.realWorldCaseStudy.diagram} />
+          )}
+          {renderAnchoredStickies('case_study', defaultTearClass, defaultHoleClass)}
+        </section>
+
+        {/* 7. Scholar's Lens */}
+        <section className="rounded-xl border border-amber-300/90 dark:border-amber-800/50 bg-[#FDF6E7] dark:bg-amber-950/20 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
+            <Scale className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>7. {spec.scholarsLens.title}</span>
+          </div>
+          <blockquote className="text-xs italic text-amber-950/90 dark:text-amber-100 leading-relaxed">
+            “{spec.scholarsLens.quoteOrPrinciple}”
+          </blockquote>
+          <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+            <span className="font-bold">Why It Matters: </span>
+            {spec.scholarsLens.whyItMatters}
+          </p>
+        </section>
+
+        {/* 8. Official Cambridge Mark Scheme & Principal Examiner Notes */}
+        <section className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-[#131C2B] p-4 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+            <FileCheck2 className="w-4 h-4 text-[#1D70B8] dark:text-sky-400 shrink-0" />
+            <span>8. {spec.examinerNotesSection.title}</span>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D141F]">
+            <table className="w-full text-[11px] text-left">
+              <thead className="bg-slate-200/80 dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                <tr>
+                  <th className="px-2.5 py-1.5 font-semibold">Focus</th>
+                  <th className="px-2.5 py-1.5 font-semibold">Indicative Content</th>
+                  <th className="px-2.5 py-1.5 font-semibold text-right">Marks</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
+                  <tr key={idx}>
+                    <td className="px-2.5 py-1.5 font-semibold align-top">{row.questionFocus}</td>
+                    <td className="px-2.5 py-1.5 text-slate-700 dark:text-slate-300">{row.indicativeContent}</td>
+                    <td className="px-2.5 py-1.5 font-mono text-right align-top tabular-nums">
+                      {row.marks}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+            <div className="space-y-1">
+              <div className="font-bold text-emerald-800 dark:text-emerald-400">
+                What Strong Candidates Did Well
+              </div>
+              {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
+                <div key={i} className="flex items-start gap-1.5 text-slate-700 dark:text-slate-300">
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <div className="font-bold text-rose-800 dark:text-rose-400">
+                Common Candidate Pitfalls
+              </div>
+              {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
+                <div key={i} className="flex items-start gap-1.5 text-slate-700 dark:text-slate-300">
+                  <X className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {renderAnchoredStickies('examiner', defaultTearClass, defaultHoleClass)}
+        </section>
+      </article>
+    </NotebookSplitShell>
   );
 };

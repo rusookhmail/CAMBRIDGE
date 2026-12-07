@@ -1484,6 +1484,8 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     realWorldCaseStudy?: { title?: string; subtitle?: string; narrative?: string; keyFigures?: { label: string; value: string }[]; impactBullets?: string[] };
     scholarsLens?: { title?: string; quoteOrPrinciple?: string; whyItMatters?: string };
     examinerNotesSection?: { title?: string; markSchemeTable?: { questionFocus: string; indicativeContent: string; marks: string }[]; strongCandidatesDoWell?: string[]; commonCandidatePitfalls?: string[] };
+    stickyNotes?: { kind?: string; title?: string; year?: string; sourceLabel?: string; content?: string; points?: string[] }[];
+    marginScratchpad?: string;
   };
 
   if (s.kind === 'topical_pack' || Array.isArray(s.questions)) {
@@ -1508,6 +1510,9 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
         if (ms.examinerTip) lines.push(`- *Examiner Tip:* ${ms.examinerTip}`);
         lines.push('');
       }
+    }
+    if (s.marginScratchpad?.trim()) {
+      lines.push('## Margin Notebook Notes', '', s.marginScratchpad.trim(), '');
     }
     return lines.join('\n');
   }
@@ -1585,6 +1590,22 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
       lines.push('### Common Candidate Pitfalls');
       for (const p of s.examinerNotesSection.commonCandidatePitfalls) lines.push(`- ${p}`);
     }
+    lines.push('');
+  }
+
+  if (s.stickyNotes?.length) {
+    lines.push('## Pinned Sticky Notes (Topical Questions, Examiner Reports & Extra Resources)');
+    for (const sn of s.stickyNotes) {
+      lines.push(`### ${sn.title || 'Sticky Note'}${sn.year ? ` (${sn.year})` : ''}`);
+      if (sn.sourceLabel) lines.push(`*Source: ${sn.sourceLabel}*`);
+      if (sn.content) lines.push(sn.content);
+      for (const pt of sn.points || []) lines.push(`- ${pt}`);
+      lines.push('');
+    }
+  }
+
+  if (s.marginScratchpad?.trim()) {
+    lines.push('## Margin Notebook Notes', '', s.marginScratchpad.trim(), '');
   }
 
   return lines.filter((l) => l !== undefined).join('\n');

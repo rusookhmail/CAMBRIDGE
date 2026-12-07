@@ -77,7 +77,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4">
-      <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden shadow-xl">
+      <div className="bg-[#F9FBFD] dark:bg-[#131B24] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden shadow-xl">
         <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
           <div className="min-w-0">
             <h3 className="text-lg font-semibold font-display text-slate-800 dark:text-slate-100 truncate">

@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, EyeOff, Pin } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { CompiledTopicalPack, TopicalTemplateId } from '../types';
+import {
+  NotebookSplitShell,
+  StickyTone,
+  TornPaperclipStickyNote,
+} from './NotebookSplitShell';
 
 export interface TopicalTemplateOption {
   id: TopicalTemplateId;
@@ -12,56 +17,53 @@ export interface TopicalTemplateOption {
 export const TOPICAL_TEMPLATES: TopicalTemplateOption[] = [
   {
     id: 'prism_studio',
-    name: '1. Prism Studio',
-    subtitle: 'Cobalt & sky headers paired with classic butter-yellow pinned sticky notes',
+    name: '1. Prism Studio (60/40)',
+    subtitle: 'Cobalt & sky question sheet + butter torn sticky mark schemes (60%) & 40% margin pad',
     swatch: 'from-indigo-600 via-sky-500 to-amber-300',
   },
   {
     id: 'citrus_botanical',
-    name: '2. Botanical Citrus',
-    subtitle: 'Emerald & tangerine frames paired with fresh mint-green ruled sticky notes',
+    name: '2. Botanical Citrus (60/40)',
+    subtitle: 'Emerald & amber question sheet + fresh mint torn sticky notes (60%) & 40% margin pad',
     swatch: 'from-emerald-600 via-teal-500 to-orange-400',
   },
   {
     id: 'royal_editorial',
-    name: '3. Royal Indigo & Gold',
-    subtitle: 'Deep violet-cobalt cards paired with warm marigold-gold sticky notes',
+    name: '3. Royal Indigo & Gold (60/40)',
+    subtitle: 'Deep violet-cobalt sheet + marigold torn sticky mark schemes (60%) & 40% margin pad',
     swatch: 'from-violet-700 via-purple-600 to-amber-400',
   },
   {
     id: 'coral_pop',
-    name: '4. Coral & Aqua',
-    subtitle: 'Coral-rose question sheets paired with crisp sky-aqua sticky notes',
+    name: '4. Coral & Aqua (60/40)',
+    subtitle: 'Coral-rose question sheet + crisp aqua torn sticky notes (60%) & 40% margin pad',
     swatch: 'from-rose-600 via-orange-500 to-cyan-400',
   },
   {
     id: 'emerald_atelier',
-    name: '5. Emerald & Apricot',
-    subtitle: 'Teal-jade question panels paired with warm peach-apricot sticky notes',
+    name: '5. Emerald & Apricot (60/40)',
+    subtitle: 'Teal-jade question sheet + warm apricot torn sticky notes (60%) & 40% margin pad',
     swatch: 'from-teal-700 via-emerald-500 to-orange-300',
   },
   {
     id: 'sunset_canvas',
-    name: '6. Sunset Berry',
-    subtitle: 'Berry-magenta & amber accents paired with pastel rose & lemon sticky notes',
+    name: '6. Sunset Berry (60/40)',
+    subtitle: 'Berry-magenta & amber sheet + pastel rose/lemon torn sticky notes (60%) & 40% margin pad',
     swatch: 'from-fuchsia-700 via-rose-500 to-amber-400',
   },
 ];
 
 interface TemplateTheme {
   bannerGradient: string;
-  outerCanvasBg: string;
+  primarySheetBg: string;
+  marginSheetBg: string;
   questionCardBg: string;
   questionTopStripes: string[];
   yearLabelColors: Record<string, string>;
-  stickyPaperBg: string;
-  stickyAltPaperBg?: string;
-  stickyInk: string;
-  stickySubInk: string;
-  stickyRuleColor: string;
-  stickyTapeBg: string;
-  stickyFoldBg: string;
-  answerBoxBg: string;
+  stickyTone: StickyTone;
+  stickyAltTone?: StickyTone;
+  tearFillClass: string;
+  holeFillClass: string;
 }
 
 const DEFAULT_YEAR_COLORS: Record<string, string> = {
@@ -78,7 +80,8 @@ const DEFAULT_YEAR_COLORS: Record<string, string> = {
 const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
   prism_studio: {
     bannerGradient: 'bg-gradient-to-r from-indigo-700 via-blue-600 to-sky-500 text-white',
-    outerCanvasBg: 'bg-[#F3F7FF] dark:bg-[#0B1220] border-indigo-200/80 dark:border-indigo-900/60',
+    primarySheetBg: 'bg-[#F8FAFF] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#09101C] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#131C2E] border-indigo-200/80 dark:border-indigo-800/70',
     questionTopStripes: [
       'from-indigo-600 to-sky-400',
@@ -86,17 +89,14 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       'from-violet-600 to-fuchsia-400',
     ],
     yearLabelColors: DEFAULT_YEAR_COLORS,
-    stickyPaperBg: 'bg-[#FEF3B0] border-[#EAB308]/55',
-    stickyInk: 'text-[#3B2600]',
-    stickySubInk: 'text-[#713F12]',
-    stickyRuleColor: 'rgba(180, 120, 20, 0.14)',
-    stickyTapeBg: 'bg-sky-300/70 border-sky-400/50',
-    stickyFoldBg: 'bg-[#FDE047]',
-    answerBoxBg: 'bg-[#FDE68A]/85 border-[#D97706]/40 text-[#451A03]',
+    stickyTone: 'butter',
+    tearFillClass: 'fill-white dark:fill-[#131C2E]',
+    holeFillClass: 'bg-white dark:bg-[#131C2E]',
   },
   citrus_botanical: {
     bannerGradient: 'bg-gradient-to-r from-emerald-700 via-teal-600 to-amber-500 text-white',
-    outerCanvasBg: 'bg-[#F3FBF7] dark:bg-[#0A1714] border-emerald-200/80 dark:border-emerald-900/60',
+    primarySheetBg: 'bg-[#F5FBF8] dark:bg-[#0A1714] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#081310] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#10221C] border-emerald-200/80 dark:border-emerald-800/70',
     questionTopStripes: [
       'from-emerald-600 to-teal-400',
@@ -109,17 +109,14 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       '2025': 'bg-teal-600 text-white',
       '2024': 'bg-orange-600 text-white',
     },
-    stickyPaperBg: 'bg-[#DCFCE7] border-[#22C55E]/45',
-    stickyInk: 'text-[#052E16]',
-    stickySubInk: 'text-[#166534]',
-    stickyRuleColor: 'rgba(21, 128, 61, 0.13)',
-    stickyTapeBg: 'bg-amber-300/75 border-amber-400/60',
-    stickyFoldBg: 'bg-[#BBF7D0]',
-    answerBoxBg: 'bg-[#BBF7D0]/85 border-[#16A34A]/35 text-[#052E16]',
+    stickyTone: 'mint',
+    tearFillClass: 'fill-white dark:fill-[#10221C]',
+    holeFillClass: 'bg-white dark:bg-[#10221C]',
   },
   royal_editorial: {
     bannerGradient: 'bg-gradient-to-r from-violet-800 via-indigo-700 to-purple-600 text-white',
-    outerCanvasBg: 'bg-[#F6F4FF] dark:bg-[#0F0E1F] border-violet-200/80 dark:border-violet-900/60',
+    primarySheetBg: 'bg-[#F7F5FF] dark:bg-[#0F0E1F] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#0C0B1A] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#17162B] border-violet-200/80 dark:border-violet-800/70',
     questionTopStripes: [
       'from-violet-700 to-amber-400',
@@ -131,17 +128,14 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       '2026': 'bg-violet-700 text-white',
       '2025': 'bg-indigo-700 text-white',
     },
-    stickyPaperBg: 'bg-[#FDE68A] border-[#F59E0B]/50',
-    stickyInk: 'text-[#311502]',
-    stickySubInk: 'text-[#78350F]',
-    stickyRuleColor: 'rgba(180, 83, 9, 0.14)',
-    stickyTapeBg: 'bg-violet-300/75 border-violet-400/50',
-    stickyFoldBg: 'bg-[#FCD34D]',
-    answerBoxBg: 'bg-[#FEF3C7]/90 border-[#D97706]/35 text-[#451A03]',
+    stickyTone: 'marigold',
+    tearFillClass: 'fill-white dark:fill-[#17162B]',
+    holeFillClass: 'bg-white dark:bg-[#17162B]',
   },
   coral_pop: {
     bannerGradient: 'bg-gradient-to-r from-rose-600 via-orange-500 to-amber-500 text-white',
-    outerCanvasBg: 'bg-[#FFF5F5] dark:bg-[#190F13] border-rose-200/80 dark:border-rose-900/60',
+    primarySheetBg: 'bg-[#FFF6F6] dark:bg-[#190F13] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#140B0F] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#23151B] border-rose-200/80 dark:border-rose-800/70',
     questionTopStripes: [
       'from-rose-600 to-orange-400',
@@ -153,17 +147,14 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       '2026': 'bg-rose-600 text-white',
       '2025': 'bg-orange-600 text-white',
     },
-    stickyPaperBg: 'bg-[#CFFAFE] border-[#06B6D4]/45',
-    stickyInk: 'text-[#083344]',
-    stickySubInk: 'text-[#155E75]',
-    stickyRuleColor: 'rgba(8, 145, 178, 0.14)',
-    stickyTapeBg: 'bg-rose-300/75 border-rose-400/50',
-    stickyFoldBg: 'bg-[#A5F3FC]',
-    answerBoxBg: 'bg-[#A5F3FC]/80 border-[#0891B2]/35 text-[#083344]',
+    stickyTone: 'aqua',
+    tearFillClass: 'fill-white dark:fill-[#23151B]',
+    holeFillClass: 'bg-white dark:bg-[#23151B]',
   },
   emerald_atelier: {
     bannerGradient: 'bg-gradient-to-r from-teal-800 via-emerald-600 to-cyan-600 text-white',
-    outerCanvasBg: 'bg-[#F1FAF9] dark:bg-[#091619] border-teal-200/80 dark:border-teal-900/60',
+    primarySheetBg: 'bg-[#F3FAF9] dark:bg-[#091619] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#071215] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#102026] border-teal-200/80 dark:border-teal-800/70',
     questionTopStripes: [
       'from-teal-700 to-cyan-400',
@@ -171,17 +162,14 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       'from-cyan-600 to-orange-400',
     ],
     yearLabelColors: DEFAULT_YEAR_COLORS,
-    stickyPaperBg: 'bg-[#FFEDD5] border-[#F97316]/45',
-    stickyInk: 'text-[#431407]',
-    stickySubInk: 'text-[#9A3412]',
-    stickyRuleColor: 'rgba(194, 65, 12, 0.12)',
-    stickyTapeBg: 'bg-teal-300/75 border-teal-400/50',
-    stickyFoldBg: 'bg-[#FED7AA]',
-    answerBoxBg: 'bg-[#FED7AA]/80 border-[#EA580C]/35 text-[#431407]',
+    stickyTone: 'apricot',
+    tearFillClass: 'fill-white dark:fill-[#102026]',
+    holeFillClass: 'bg-white dark:bg-[#102026]',
   },
   sunset_canvas: {
     bannerGradient: 'bg-gradient-to-r from-fuchsia-700 via-rose-600 to-amber-500 text-white',
-    outerCanvasBg: 'bg-[#FDF4FF] dark:bg-[#180E1D] border-fuchsia-200/80 dark:border-fuchsia-900/60',
+    primarySheetBg: 'bg-[#FDF5FF] dark:bg-[#180E1D] text-slate-900 dark:text-slate-100',
+    marginSheetBg: 'bg-white dark:bg-[#130A17] text-slate-900 dark:text-slate-100',
     questionCardBg: 'bg-white dark:bg-[#221428] border-fuchsia-200/80 dark:border-fuchsia-800/70',
     questionTopStripes: [
       'from-fuchsia-600 to-rose-400',
@@ -193,14 +181,10 @@ const TEMPLATE_THEMES: Record<TopicalTemplateId, TemplateTheme> = {
       '2026': 'bg-fuchsia-700 text-white',
       '2025': 'bg-rose-600 text-white',
     },
-    stickyPaperBg: 'bg-[#FCE7F3] border-[#EC4899]/45',
-    stickyAltPaperBg: 'bg-[#FEF9C3] border-[#EAB308]/50',
-    stickyInk: 'text-[#3B0764]',
-    stickySubInk: 'text-[#831843]',
-    stickyRuleColor: 'rgba(190, 24, 93, 0.12)',
-    stickyTapeBg: 'bg-amber-300/80 border-amber-400/55',
-    stickyFoldBg: 'bg-[#FBCFE8]',
-    answerBoxBg: 'bg-[#FBCFE8]/75 border-[#DB2777]/35 text-[#500724]',
+    stickyTone: 'rose',
+    stickyAltTone: 'butter',
+    tearFillClass: 'fill-white dark:fill-[#221428]',
+    holeFillClass: 'bg-white dark:bg-[#221428]',
   },
 };
 
@@ -209,9 +193,14 @@ const YEAR_SEQUENCE = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '
 interface TopicalPackCanvasProps {
   pack: CompiledTopicalPack;
   onSwitchTemplate?: (templateId: TopicalTemplateId) => void;
+  onUpdatePack?: (patch: Partial<CompiledTopicalPack>) => void;
 }
 
-export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({ pack, onSwitchTemplate }) => {
+export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
+  pack,
+  onSwitchTemplate,
+  onUpdatePack,
+}) => {
   const [selectedYearFilter, setSelectedYearFilter] = useState<string>('ALL');
   const [hideAllStickyNotes, setHideAllStickyNotes] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
@@ -240,132 +229,143 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({ pack, onSw
     return sortedQuestions.filter((q) => q.year === selectedYearFilter);
   }, [sortedQuestions, selectedYearFilter]);
 
-  return (
-    <div className={`rounded-2xl border overflow-hidden shadow-xs ${theme.outerCanvasBg}`}>
-      {/* Colorful Header Banner */}
-      <div className={`p-6 sm:p-7 space-y-3 ${theme.bannerGradient}`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs font-mono tracking-wide uppercase opacity-90">
-            {pack.subjectName} ({pack.subjectCode}) · {pack.yearCoverage || '2026 → 2020 Sequence'}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setHideAllStickyNotes((v) => !v);
-              setRevealedIds({});
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white/18 hover:bg-white/28 text-white transition-colors whitespace-nowrap shrink-0 backdrop-blur-xs"
-          >
-            {hideAllStickyNotes ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            {hideAllStickyNotes ? 'Show All Sticky Mark Schemes' : 'Self-Test Mode (Hide Sticky Notes)'}
-          </button>
+  const headerBanner = (
+    <div className={`p-5 sm:p-6 space-y-3 ${theme.bannerGradient}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-mono tracking-wide uppercase opacity-90">
+          {pack.subjectName} ({pack.subjectCode}) · {pack.yearCoverage || '2026 → 2020 Sequence'} · 60/40 Sheet
         </div>
-
-        <h2 className="text-2xl sm:text-3xl font-bold font-display leading-tight">
-          {pack.title}
-        </h2>
-
-        {pack.overviewSummary && (
-          <p className="text-xs sm:text-sm opacity-95 max-w-3xl leading-relaxed">
-            {pack.overviewSummary}
-          </p>
-        )}
-
-        {/* Quick 6-Template Color Swatch Bar */}
-        {onSwitchTemplate && (
-          <div className="pt-2 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium opacity-85 mr-1">Color Template:</span>
-            {TOPICAL_TEMPLATES.map((tpl) => {
-              const active = pack.templateId === tpl.id;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => onSwitchTemplate(tpl.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg transition-all whitespace-nowrap ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'bg-white/15 text-white hover:bg-white/25'
-                  }`}
-                >
-                  <span className={`w-2.5 h-2.5 rounded-full bg-gradient-to-br ${tpl.swatch}`} />
-                  {tpl.name.replace(/^\d+\.\s*/, '')}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setHideAllStickyNotes((v) => !v);
+            setRevealedIds({});
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white/18 hover:bg-white/28 text-white transition-colors whitespace-nowrap shrink-0 backdrop-blur-xs"
+        >
+          {hideAllStickyNotes ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+          {hideAllStickyNotes ? 'Show All Sticky Mark Schemes' : 'Self-Test Mode (Hide Sticky Notes)'}
+        </button>
       </div>
 
-      {/* Year Sequence Navigation Bar (2026 -> 2025 -> ... -> 2020 -> Specimen) */}
-      <div className="px-5 sm:px-6 py-3 border-b border-slate-200/70 dark:border-slate-800/70 bg-white/75 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSelectedYearFilter('ALL')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-              selectedYearFilter === 'ALL'
-                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-            }`}
-          >
-            All Years ({sortedQuestions.length})
-          </button>
-          {availableYears.map((yr) => {
-            const yrCount = sortedQuestions.filter((q) => q.year === yr).length;
-            const active = selectedYearFilter === yr;
+      <h2 className="text-2xl sm:text-3xl font-bold font-display leading-tight">
+        {pack.title}
+      </h2>
+
+      {pack.overviewSummary && (
+        <p className="text-xs sm:text-sm opacity-95 max-w-3xl leading-relaxed">
+          {pack.overviewSummary}
+        </p>
+      )}
+
+      {/* Quick 6-Template Color Swatch Bar */}
+      {onSwitchTemplate && (
+        <div className="pt-1 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium opacity-85 mr-1">Color Template:</span>
+          {TOPICAL_TEMPLATES.map((tpl) => {
+            const active = pack.templateId === tpl.id;
             return (
               <button
-                key={yr}
+                key={tpl.id}
                 type="button"
-                onClick={() => setSelectedYearFilter(yr)}
-                className={`px-3 py-1.5 text-xs font-mono font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                onClick={() => onSwitchTemplate(tpl.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg transition-all whitespace-nowrap ${
                   active
-                    ? theme.yearLabelColors[yr] || 'bg-indigo-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'bg-white/15 text-white hover:bg-white/25'
                 }`}
               >
-                {yr} ({yrCount})
+                <span className={`w-2.5 h-2.5 rounded-full bg-gradient-to-br ${tpl.swatch}`} />
+                {tpl.name.replace(/^\d+\.\s*/, '').replace(/\s*\(60\/40\)$/, '')}
               </button>
             );
           })}
         </div>
-        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          Ordered newest first: 2026 → 2020
-        </div>
-      </div>
+      )}
+    </div>
+  );
 
-      {/* Questions + Pinned Sticky Note Mark Schemes */}
-      <div className="p-5 sm:p-6 space-y-6">
+  return (
+    <NotebookSplitShell
+      headerBanner={headerBanner}
+      paperStyle={pack.paperStyle || 'lined'}
+      splitFlipped={Boolean(pack.splitFlipped)}
+      marginScratchpad={pack.marginScratchpad || ''}
+      onPaperStyleChange={(paperStyle) => onUpdatePack?.({ paperStyle })}
+      onSplitFlippedChange={(splitFlipped) => onUpdatePack?.({ splitFlipped })}
+      onMarginScratchpadChange={(marginScratchpad) => onUpdatePack?.({ marginScratchpad })}
+      primarySheetClassName={theme.primarySheetBg}
+      marginSheetClassName={theme.marginSheetBg}
+    >
+      <div className="space-y-5">
+        {/* Year Sequence Navigation Bar (2026 -> 2025 -> ... -> 2020 -> Specimen) */}
+        <div className="pb-3 border-b border-slate-200/75 dark:border-slate-800/75 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedYearFilter('ALL')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                selectedYearFilter === 'ALL'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+              }`}
+            >
+              All ({sortedQuestions.length})
+            </button>
+            {availableYears.map((yr) => {
+              const yrCount = sortedQuestions.filter((q) => q.year === yr).length;
+              const active = selectedYearFilter === yr;
+              return (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => setSelectedYearFilter(yr)}
+                  className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    active
+                      ? theme.yearLabelColors[yr] || 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {yr} ({yrCount})
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            2026 → 2020
+          </div>
+        </div>
+
+        {/* 60% Question Cards + Embedded Torn-Edge Paperclip Sticky Note Mark Schemes */}
         {visibleQuestions.length === 0 ? (
           <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
             No topical questions extracted yet.
           </div>
         ) : (
-          visibleQuestions.map((q, idx) => {
-            const stripe = theme.questionTopStripes[idx % theme.questionTopStripes.length];
-            const yearStyle = theme.yearLabelColors[q.year] || 'bg-indigo-600 text-white';
-            const stickyBg =
-              idx % 2 === 1 && theme.stickyAltPaperBg ? theme.stickyAltPaperBg : theme.stickyPaperBg;
-            const isStickyHidden = hideAllStickyNotes && !revealedIds[q.id];
+          <div className="space-y-6">
+            {visibleQuestions.map((q, idx) => {
+              const stripe = theme.questionTopStripes[idx % theme.questionTopStripes.length];
+              const yearStyle = theme.yearLabelColors[q.year] || 'bg-indigo-600 text-white';
+              const stickyTone =
+                idx % 2 === 1 && theme.stickyAltTone ? theme.stickyAltTone : theme.stickyTone;
+              const isStickyHidden = hideAllStickyNotes && !revealedIds[q.id];
 
-            return (
-              <div key={q.id || idx} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* QUESTION PAPER SHEET (LEFT 7 COLS) */}
+              return (
                 <article
-                  className={`lg:col-span-7 rounded-2xl border overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.05)] ${theme.questionCardBg}`}
+                  key={q.id || idx}
+                  className={`rounded-2xl border overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.05)] ${theme.questionCardBg}`}
                 >
                   <div className={`h-1.5 w-full bg-gradient-to-r ${stripe}`} />
-                  <div className="p-5 space-y-3.5">
+                  <div className="p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800/70">
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`inline-flex items-center px-2.5 py-0.5 text-xs font-mono font-bold rounded-md ${yearStyle}`}
                         >
                           {q.year}
                         </span>
                         <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {q.questionNumber}
+                          {idx + 1}. {q.questionNumber}
                         </span>
                         <span className="text-xs text-slate-500 dark:text-slate-400">
                           {q.paperVariant} · {q.session}
@@ -383,87 +383,29 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({ pack, onSw
                     <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">
                       {q.questionText}
                     </div>
-                  </div>
-                </article>
 
-                {/* PINNED STICKY NOTE MARK SCHEME (RIGHT 5 COLS) */}
-                <aside className="lg:col-span-5 relative pt-2">
-                  {/* Masking Tape Strip at Top Center */}
-                  <div
-                    aria-hidden="true"
-                    className={`w-20 h-4 mx-auto -mb-2 relative z-10 rounded-xs border -rotate-1 ${theme.stickyTapeBg}`}
-                  />
-
-                  <div
-                    style={{
-                      backgroundImage: `repeating-linear-gradient(transparent, transparent 27px, ${theme.stickyRuleColor} 28px)`,
-                    }}
-                    className={`relative rounded-xl border p-5 shadow-[0_6px_16px_rgba(15,23,42,0.10)] lg:-rotate-[0.6deg] hover:rotate-0 transition-transform ${stickyBg} ${theme.stickyInk}`}
-                  >
-                    {/* Sticky Note Header */}
-                    <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-black/10">
-                      <div className="flex items-center gap-1.5">
-                        <Pin className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                        <span className="text-xs font-mono font-bold uppercase tracking-wide">
-                          {q.stickyNoteMarkScheme.yearLabel || `${q.year} Mark Scheme`}
-                        </span>
-                      </div>
-                      <span className={`text-[11px] font-mono font-semibold ${theme.stickySubInk}`}>
-                        Year {q.year}
-                      </span>
-                    </div>
-
-                    {isStickyHidden ? (
-                      <div className="py-5 text-center space-y-2.5">
-                        <p className={`text-xs ${theme.stickySubInk}`}>
-                          Mark scheme sticky note hidden for self-testing.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setRevealedIds((prev) => ({ ...prev, [q.id]: true }))}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900/90 text-white hover:bg-slate-900 transition-colors"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Reveal {q.year} Mark Scheme
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {q.stickyNoteMarkScheme.correctAnswer && (
-                          <div className={`px-3 py-2 rounded-lg border text-xs font-semibold ${theme.answerBoxBg}`}>
-                            Answer: {q.stickyNoteMarkScheme.correctAnswer}
-                          </div>
-                        )}
-
-                        {q.stickyNoteMarkScheme.markingPoints?.length > 0 && (
-                          <ul className="space-y-1.5 text-xs leading-relaxed pl-4 list-disc">
-                            {q.stickyNoteMarkScheme.markingPoints.map((pt, pIdx) => (
-                              <li key={pIdx}>{pt}</li>
-                            ))}
-                          </ul>
-                        )}
-
-                        {q.stickyNoteMarkScheme.examinerTip && (
-                          <div className={`pt-2 border-t border-black/10 text-[11px] leading-snug ${theme.stickySubInk}`}>
-                            <span className="font-semibold">Examiner Note: </span>
-                            {q.stickyNoteMarkScheme.examinerTip}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Subtle Corner Curl Accent */}
-                    <div
-                      aria-hidden="true"
-                      className={`absolute bottom-0 right-0 w-4 h-4 rounded-tl-md opacity-75 ${theme.stickyFoldBg}`}
+                    {/* Pinned Torn-Edge / Paperclip Mark Scheme Sticky Note */}
+                    <TornPaperclipStickyNote
+                      kind="mark_scheme"
+                      title={q.stickyNoteMarkScheme.yearLabel || `${q.year} Mark Scheme`}
+                      year={`Year ${q.year}`}
+                      answerHighlight={q.stickyNoteMarkScheme.correctAnswer}
+                      points={q.stickyNoteMarkScheme.markingPoints || []}
+                      examinerTip={q.stickyNoteMarkScheme.examinerTip}
+                      tone={stickyTone}
+                      hiddenForSelfTest={isStickyHidden}
+                      onReveal={() => setRevealedIds((prev) => ({ ...prev, [q.id]: true }))}
+                      revealLabel={`Reveal ${q.year} Mark Scheme`}
+                      tearFillClass={theme.tearFillClass}
+                      holeFillClass={theme.holeFillClass}
                     />
                   </div>
-                </aside>
-              </div>
-            );
-          })
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
-    </div>
+    </NotebookSplitShell>
   );
 };
