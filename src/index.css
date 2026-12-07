@@ -160,6 +160,28 @@
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
 }
 
+/* Screen split pane sizing (>= 640px) so container width never forces 50/50 */
+@media (min-width: 640px) {
+  .a4-pane-notes {
+    flex: 0 0 var(--notes-screen-w, 60%);
+    width: var(--notes-screen-w, 60%);
+    max-width: var(--notes-screen-w, 60%);
+    box-sizing: border-box;
+  }
+
+  .a4-pane-sheet {
+    flex: 0 0 var(--sheet-screen-w, 40%);
+    width: var(--sheet-screen-w, 40%);
+    max-width: var(--sheet-screen-w, 40%);
+    box-sizing: border-box;
+  }
+}
+
+.a4-heading-keep {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
@@ -176,6 +198,8 @@
     max-height: none !important;
     min-height: 0 !important;
     transform: none !important;
+    filter: none !important;
+    contain: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
@@ -191,20 +215,66 @@
     position: relative !important;
     width: 100% !important;
     max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
     margin: 0 !important;
+    transform: none !important;
+    filter: none !important;
+    contain: none !important;
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
   }
 
-  .a4-split-row {
-    display: flex !important;
-    flex-direction: row !important;
+  .a4-doc-header {
+    position: relative !important;
+    z-index: 20 !important;
+    background: #ffffff !important;
   }
 
-  .a4-split-row-flipped {
-    display: flex !important;
-    flex-direction: row-reverse !important;
+  .a4-split-container {
+    display: block !important;
+    position: relative !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  .a4-split-divider {
+    display: none !important;
+  }
+
+  .a4-pane-notes {
+    display: block !important;
+    position: relative !important;
+    z-index: 10 !important;
+    width: var(--notes-pct, 60%) !important;
+    max-width: var(--notes-pct, 60%) !important;
+    margin-left: var(--notes-ml, 0%) !important;
+    box-sizing: border-box !important;
+  }
+
+  .a4-pane-sheet {
+    display: none !important;
+  }
+
+  .a4-print-fixed-sheet {
+    display: block !important;
+    position: fixed !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    z-index: 0 !important;
+    box-sizing: border-box !important;
+    background-color: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .a4-print-scratchpad {
+    display: block !important;
+    position: absolute !important;
+    top: 0 !important;
+    z-index: 10 !important;
+    box-sizing: border-box !important;
   }
 
   .a4-avoid-break {

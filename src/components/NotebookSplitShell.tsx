@@ -436,7 +436,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
 
   const activePaperStyle = controlledPaperStyle || localPaperStyle;
   const activeFlipped = typeof controlledFlipped === 'boolean' ? controlledFlipped : localFlipped;
-  const activeRatio = Math.min(80, Math.max(45, controlledSplitRatio ?? localRatio));
+  const activeRatio = Math.min(100, Math.max(45, controlledSplitRatio ?? localRatio));
   const activeOrientation: PaperOrientation = allowOrientationToggle
     ? controlledOrientation || localOrientation
     : 'portrait';
@@ -444,7 +444,8 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
   const activeSticky = controlledSticky || localSticky;
   const activeScratchpad = typeof controlledScratchpad === 'string' ? controlledScratchpad : localScratchpad;
 
-  const sheetRatio = 100 - activeRatio;
+  const sheetRatio = Math.max(0, 100 - activeRatio);
+  const hasSheet = sheetRatio > 0;
 
   const handlePrintA4 = () => {
     const existing = document.getElementById('a4-dynamic-page-rule');
@@ -468,64 +469,78 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
       ? 'notebook-paper-dotted'
       : '';
 
+  const splitCssVars = {
+    '--notes-pct': `${activeRatio}%`,
+    '--sheet-pct': `${sheetRatio}%`,
+    '--notes-ml': activeFlipped && hasSheet ? `${sheetRatio}%` : '0%',
+    '--notes-screen-w': hasSheet ? `calc(${activeRatio}% - 3px)` : '100%',
+    '--sheet-screen-w': hasSheet ? `calc(${sheetRatio}% - 2px)` : '0%',
+  } as React.CSSProperties;
+
   return (
     <div className="space-y-4">
       {/* Desk Controls (Hidden when printing to A4 PDF) */}
       <div className="print:hidden rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-[#F8FAFC] dark:bg-[#111927] p-3 space-y-2.5">
-        {/* Row 1: Split Size Slider, Flip Sides, 40% Sheet Style, A4 Orientation, Print Button */}
+        {/* Row 1: Flip Sides, Sheet Width % (0% - 55%), Paper Style, A4 Orientation, Print Button */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {/* Flip Sides */}
             <button
               type="button"
+              disabled={!hasSheet}
               onClick={() => {
                 const next = !activeFlipped;
                 setLocalFlipped(next);
                 onSplitFlippedChange?.(next);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>Flip Sides</span>
             </button>
 
-            {/* Editable Size Split Ratio */}
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs">
+            {/* Editable Sheet Percentage (0% = Full Notes, 30%, 40% default, 50%) */}
+            <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs">
               <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="font-study-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                {activeRatio}% / {sheetRatio}%
+                Sheet {sheetRatio}%
               </span>
               <input
                 type="range"
-                min={45}
-                max={80}
+                min={0}
+                max={55}
                 step={5}
-                value={activeRatio}
-                aria-label="Notes vs Margin Sheet Width Percentage"
+                value={sheetRatio}
+                aria-label="Margin Sheet Width Percentage"
                 onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setLocalRatio(val);
-                  onSplitRatioChange?.(val);
+                  const nextSheetPct = Number(e.target.value);
+                  const nextNotesPct = 100 - nextSheetPct;
+                  setLocalRatio(nextNotesPct);
+                  onSplitRatioChange?.(nextNotesPct);
                 }}
                 className="w-20 accent-teal-700 cursor-pointer"
               />
-              {[50, 60, 70].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setLocalRatio(preset);
-                    onSplitRatioChange?.(preset);
-                  }}
-                  className={`px-1.5 py-0.5 text-[10px] font-study-mono rounded ${
-                    activeRatio === preset
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                      : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
+              {[0, 20, 30, 40, 50].map((presetSheet) => {
+                const targetNotesPct = 100 - presetSheet;
+                const isSelected = sheetRatio === presetSheet;
+                return (
+                  <button
+                    key={presetSheet}
+                    type="button"
+                    onClick={() => {
+                      setLocalRatio(targetNotesPct);
+                      onSplitRatioChange?.(targetNotesPct);
+                    }}
+                    className={`px-1.5 py-0.5 text-[10px] font-study-mono rounded transition-colors ${
+                      isSelected
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 font-semibold'
+                        : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {presetSheet}%
+                  </button>
+                );
+              })}
             </div>
 
             {/* A4 Orientation Toggle (Concept Notes ONLY; Topical Q&A locked Portrait) */}
@@ -571,7 +586,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* 40% Sheet Style Selector (Lined default, Graph, Dotted, Blank) */}
+            {/* Sheet Style Selector (Lined default, Graph, Dotted, Blank) */}
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-900 border border-slate-300/70 dark:border-slate-800">
               {PAPER_STYLE_OPTIONS.map((opt) => {
                 const Icon = opt.icon;
@@ -678,67 +693,95 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
       {/* REAL PRINTABLE A4 PAPER SHEET */}
       <div className="overflow-x-auto pb-2">
         <div
+          style={splitCssVars}
           className={`a4-printable-sheet mx-auto bg-white text-slate-900 border border-slate-300 shadow-[0_6px_24px_rgba(15,23,42,0.12)] ${fontClassName} ${
             activeOrientation === 'landscape'
               ? 'w-full max-w-[1122px] min-h-[794px]'
               : 'w-full max-w-[820px] min-h-[1158px]'
           }`}
         >
-          {/* Optional Clean Document Top Header Rule (never website gradient banner) */}
+          {/* Fixed Multi-Page Print Margin Sheet + Double-Line Divider (repeats cleanly on EVERY printed page!) */}
+          {hasSheet && (
+            <div
+              aria-hidden="true"
+              style={{
+                width: `${sheetRatio}%`,
+                ...(activeFlipped
+                  ? { left: 0, borderRight: '4px double #94A3B8' }
+                  : { right: 0, borderLeft: '4px double #94A3B8' }),
+              }}
+              className={`hidden a4-print-fixed-sheet ${marginPatternClass}`}
+            />
+          )}
+
+          {/* Optional Clean Document Top Header Rule (covers fixed margin background cleanly on Page 1) */}
           {documentHeader && (
-            <div className="px-6 py-3.5 border-b border-slate-300 bg-white">
+            <div className="a4-doc-header px-6 py-3.5 border-b border-slate-300 bg-white">
               {documentHeader}
             </div>
           )}
 
-          {/* Custom Ratio Split Body (60% Notes / 40% Sheet by default) */}
+          {/* Custom Ratio Split Body (Default 60% Notes / 40% Sheet; supports 50/50, 70/30, 80/20, and 100/0) */}
           <div
-            className={`flex flex-col md:flex-row ${
-              activeFlipped ? 'md:flex-row-reverse a4-split-row-flipped' : 'a4-split-row'
+            className={`a4-split-container flex flex-col sm:flex-row ${
+              activeFlipped && hasSheet ? 'sm:flex-row-reverse' : ''
             } items-stretch ${activeOrientation === 'landscape' ? 'min-h-[730px]' : 'min-h-[1080px]'}`}
           >
-            {/* NOTES COLUMN (Default 60%, customizable 45%-80%) */}
-            <div
-              style={{ ['--split-w' as string]: `${activeRatio}%` }}
-              className="w-full md:w-[var(--split-w)] px-6 py-5 bg-white text-slate-900"
-            >
+            {/* NOTES COLUMN */}
+            <div className="a4-pane-notes w-full px-6 py-5 text-slate-900 bg-white print:bg-transparent">
               {children}
             </div>
 
-            {/* Double-Line Notebook Margin Divider (matching reference image) */}
-            <div
-              aria-hidden="true"
-              className="h-[4px] md:h-auto md:w-[5px] shrink-0 bg-slate-200 border-y md:border-y-0 md:border-x border-slate-400"
-            />
-
-            {/* MARGIN SHEET COLUMN (Default 40%, customizable 20%-55%) */}
-            <aside
-              style={{ ['--sheet-w' as string]: `${sheetRatio}%` }}
-              className={`w-full md:w-[var(--sheet-w)] relative flex flex-col bg-white text-slate-900 ${marginPatternClass}`}
-            >
-              <div className="h-[28px] px-4 flex items-center justify-between print:hidden">
-                <span className="text-[10px] font-study-mono uppercase tracking-wider text-slate-400">
-                  {activePaperStyle} · {sheetRatio}% Sheet
-                </span>
-                {activeScratchpad.trim() && (
-                  <span className="text-[10px] font-study-mono text-slate-500">
-                    {activeScratchpad.trim().split(/\s+/).length}w
-                  </span>
-                )}
-              </div>
-
-              <textarea
-                value={activeScratchpad}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setLocalScratchpad(v);
-                  onMarginScratchpadChange?.(v);
-                }}
-                aria-label="Margin Study Sheet"
-                placeholder="Write your own line-sheet notes here…"
-                className="w-full flex-1 min-h-[960px] px-4 pt-0 pb-6 bg-transparent resize-none focus:outline-none text-[13.5px] leading-[28px] text-slate-900 placeholder:text-slate-300 print:placeholder:text-transparent"
+            {/* SCREEN-ONLY Double-Line Divider (Print uses .a4-print-fixed-sheet double border across all pages) */}
+            {hasSheet && (
+              <div
+                aria-hidden="true"
+                className="a4-split-divider h-[4px] sm:h-auto sm:w-[5px] shrink-0 bg-slate-200 border-y sm:border-y-0 sm:border-x border-slate-400"
               />
-            </aside>
+            )}
+
+            {/* SCREEN-ONLY Margin Sheet Column */}
+            {hasSheet && (
+              <aside
+                className={`a4-pane-sheet w-full relative flex flex-col bg-white text-slate-900 ${marginPatternClass}`}
+              >
+                <div className="h-[28px] px-4 flex items-center justify-between print:hidden">
+                  <span className="text-[10px] font-study-mono uppercase tracking-wider text-slate-400">
+                    {activePaperStyle} · {sheetRatio}% Sheet
+                  </span>
+                  {activeScratchpad.trim() && (
+                    <span className="text-[10px] font-study-mono text-slate-500">
+                      {activeScratchpad.trim().split(/\s+/).length}w
+                    </span>
+                  )}
+                </div>
+
+                <textarea
+                  value={activeScratchpad}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setLocalScratchpad(v);
+                    onMarginScratchpadChange?.(v);
+                  }}
+                  aria-label="Margin Study Sheet"
+                  placeholder="Write your own line-sheet notes here…"
+                  className="w-full flex-1 min-h-[960px] px-4 pt-0 pb-6 bg-transparent resize-none focus:outline-none text-[13.5px] leading-[28px] text-slate-900 placeholder:text-slate-300"
+                />
+              </aside>
+            )}
+
+            {/* PRINT-ONLY Typed Margin Scratchpad Overlay (only rendered if user typed text into the sheet) */}
+            {hasSheet && activeScratchpad.trim() && (
+              <div
+                style={{
+                  width: `${sheetRatio}%`,
+                  ...(activeFlipped ? { left: 0 } : { right: 0 }),
+                }}
+                className="hidden a4-print-scratchpad px-4 py-3 text-[13px] leading-[28px] text-slate-900 whitespace-pre-wrap"
+              >
+                {activeScratchpad}
+              </div>
+            )}
           </div>
         </div>
       </div>

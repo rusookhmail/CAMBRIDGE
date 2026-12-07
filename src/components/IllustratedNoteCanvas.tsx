@@ -473,8 +473,8 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         </ul>
       </section>
 
-      <section className="space-y-2.5 a4-avoid-break">
-        <h3 className={`text-[15px] font-bold ${accent.headingText}`}>
+      <section className="space-y-2.5">
+        <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
           {spec.trOrMechanismSection.title}
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -517,8 +517,8 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       </section>
 
       {/* Real-World Case Study / Economist Essay Context */}
-      <section className={`p-3.5 border ${accent.borderTint} ${accent.subtleFill} space-y-2 a4-avoid-break`}>
-        <div className={`text-sm font-bold ${accent.headingText}`}>
+      <section className={`p-3.5 border ${accent.borderTint} ${accent.subtleFill} space-y-2`}>
+        <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
           {spec.realWorldCaseStudy.title}
           <span className="block text-[11px] font-normal text-slate-600">{spec.realWorldCaseStudy.subtitle}</span>
         </div>
@@ -549,8 +549,8 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
   );
 
   const renderMarkSchemeBlock = (withInlineStickies: boolean) => (
-    <section className="space-y-3 pt-3 border-t-2 border-slate-800 a4-avoid-break">
-      <div className={`text-sm font-bold ${accent.headingText}`}>
+    <section className="space-y-3 pt-3 border-t-2 border-slate-800">
+      <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
         {spec.examinerNotesSection.title}
       </div>
 

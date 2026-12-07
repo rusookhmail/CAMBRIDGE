@@ -280,15 +280,17 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
             /* TEMPLATE 3: Handwritten Binder Ink (Larger handwritten font + tilted sticky beside/below) */
             <div className="space-y-6">
               {visibleQuestions.map((q, idx) => (
-                <article key={q.id || idx} className={`pb-4 border-b border-dashed ${accent.borderTint} space-y-2 a4-avoid-break`}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className={`text-base font-bold ${accent.headingText}`}>
-                      {idx + 1}. [{q.year}] {q.questionNumber} — {q.paperVariant} ({q.session})
+                <article key={q.id || idx} className={`pb-4 border-b border-dashed ${accent.borderTint} space-y-2`}>
+                  <div className="space-y-1.5 a4-avoid-break">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className={`text-base font-bold ${accent.headingText}`}>
+                        {idx + 1}. [{q.year}] {q.questionNumber} — {q.paperVariant} ({q.session})
+                      </div>
+                      <span className="text-xs font-study-mono text-slate-600">[{q.marks}]</span>
                     </div>
-                    <span className="text-xs font-study-mono text-slate-600">[{q.marks}]</span>
-                  </div>
-                  <div className="text-[15px] leading-[1.55] text-slate-900 whitespace-pre-line">
-                    {q.questionText}
+                    <div className="text-[15px] leading-[1.55] text-slate-900 whitespace-pre-line">
+                      {q.questionText}
+                    </div>
                   </div>
                   <div className="max-w-md -rotate-[0.7deg]">{renderStickyForQuestion(q)}</div>
                 </article>
@@ -387,27 +389,29 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
               {visibleQuestions.map((q, idx) => (
                 <article
                   key={q.id || idx}
-                  className={`pb-4 border-b ${accent.borderTint} space-y-2.5 a4-avoid-break`}
+                  className={`pb-4 border-b ${accent.borderTint} space-y-2.5`}
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`px-2 py-0.5 text-[11px] font-study-mono font-bold rounded-xs ${accent.badgeBg}`}>
-                        {q.year}
-                      </span>
-                      <span className={`text-sm font-bold ${accent.headingText}`}>
-                        {idx + 1}. {q.questionNumber}
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        {q.paperVariant} · {q.session}
+                  <div className="space-y-2 a4-avoid-break">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`px-2 py-0.5 text-[11px] font-study-mono font-bold rounded-xs ${accent.badgeBg}`}>
+                          {q.year}
+                        </span>
+                        <span className={`text-sm font-bold ${accent.headingText}`}>
+                          {idx + 1}. {q.questionNumber}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {q.paperVariant} · {q.session}
+                        </span>
+                      </div>
+                      <span className="font-study-mono text-xs font-semibold text-slate-700 tabular-nums">
+                        [{q.marks}]
                       </span>
                     </div>
-                    <span className="font-study-mono text-xs font-semibold text-slate-700 tabular-nums">
-                      [{q.marks}]
-                    </span>
-                  </div>
 
-                  <div className="text-[13px] text-slate-900 leading-relaxed whitespace-pre-line">
-                    {q.questionText}
+                    <div className="text-[13px] text-slate-900 leading-relaxed whitespace-pre-line">
+                      {q.questionText}
+                    </div>
                   </div>
 
                   {renderStickyForQuestion(q)}
