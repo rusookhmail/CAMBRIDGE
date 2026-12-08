@@ -1613,7 +1613,12 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
   if (s.stickyNotes?.length) {
     lines.push('## Pinned Sticky Notes (Topical Questions, Examiner Reports & Extra Resources)');
     for (const sn of s.stickyNotes) {
-      lines.push(`### ${sn.title || 'Sticky Note'}${sn.year ? ` (${sn.year})` : ''}`);
+      const internetFlag =
+        (sn as { isInternetSource?: boolean; kind?: string }).isInternetSource ||
+        sn.kind === 'internet_resource'
+          ? ' [Internet Resource — Not Textbook-Based]'
+          : '';
+      lines.push(`### ${sn.title || 'Sticky Note'}${sn.year ? ` (${sn.year})` : ''}${internetFlag}`);
       if (sn.sourceLabel) lines.push(`*Source: ${sn.sourceLabel}*`);
       if (sn.content) lines.push(sn.content);
       for (const pt of sn.points || []) lines.push(`- ${pt}`);
@@ -1621,9 +1626,29 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     }
   }
 
+  const sup = (
+    spec as {
+      internetSupplement?: {
+        disclaimer?: string;
+        explanatoryWalkthroughs?: { title: string; intuition: string; sourceLabel?: string }[];
+        realWorldExamples?: { title: string; summary: string; sourceLabel?: string }[];
+      };
+    }
+  ).internetSupplement;
+  if (sup && ((sup.explanatoryWalkthroughs?.length || 0) > 0 || (sup.realWorldExamples?.length || 0) > 0)) {
+    lines.push('## Internet Explanatory Material (NOT Textbook-Based)');
+    if (sup.disclaimer) lines.push(`> *${sup.disclaimer}*`, '');
+    for (const w of sup.explanatoryWalkthroughs || []) {
+      lines.push(`### ${w.title} (${w.sourceLabel || 'Internet Resource · Not Textbook'})`, w.intuition, '');
+    }
+    for (const ex of sup.realWorldExamples || []) {
+      lines.push(`### ${ex.title} (${ex.sourceLabel || 'The Economist / Web · Not Textbook'})`, ex.summary, '');
+    }
+  }
+
   const webSources = (spec as { webSources?: { title: string; url: string; domain?: string }[] }).webSources;
   if (webSources?.length) {
-    lines.push('## Explanatory Web References (Core Definitions from Textbook & Syllabus)');
+    lines.push('## Internet Reference Links (Not Textbook-Based · Supplementary Only)');
     for (const ws of webSources) {
       lines.push(`- [${ws.title}](${ws.url})${ws.domain ? ` (${ws.domain})` : ''}`);
     }

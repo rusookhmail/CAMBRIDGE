@@ -291,4 +291,24 @@
   }
 }
 
+/* Clean layout overrides during direct A4 PDF export capture */
+.a4-printable-sheet[data-pdf-export="true"] {
+  border: none !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
+}
+
+.a4-printable-sheet[data-pdf-export="true"] .a4-split-container {
+  min-height: 0 !important;
+}
+
+.a4-printable-sheet[data-pdf-export="true"] .pdf-export-hide {
+  display: none !important;
+}
+
+.a4-printable-sheet[data-pdf-export="true"] .a4-pdf-scratchpad-mirror {
+  display: block !important;
+}
+
+
 

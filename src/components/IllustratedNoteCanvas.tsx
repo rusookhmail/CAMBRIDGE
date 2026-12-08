@@ -309,6 +309,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       title={sn.title}
       year={sn.year}
       sourceLabel={sn.sourceLabel}
+      isInternetSource={sn.isInternetSource}
       content={sn.content}
       points={sn.points}
       tone={spec.stickyColor || stickyToneForKind(sn.kind)}
@@ -363,14 +364,22 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             {sec.verbatimQuotes?.map((vq, qi) => (
               <blockquote
                 key={qi}
-                className={`block pl-3 pr-2 py-1.5 border-l-2 ${accent.ruleBorder} bg-slate-50/80 text-[12px] leading-relaxed text-slate-800 a4-avoid-break`}
+                className={`block pl-3 pr-2 py-1.5 border-l-2 ${
+                  vq.isInternetSource ? 'border-sky-600 bg-sky-50/50' : `${accent.ruleBorder} bg-slate-50/80`
+                } text-[12px] leading-relaxed text-slate-800 a4-avoid-break`}
               >
                 <div className="flex items-start gap-1.5">
                   <Quote className="w-3 h-3 mt-1 shrink-0 text-slate-400" />
                   <div>
                     <span className="italic">“{vq.quote}”</span>
-                    <span className="block text-[10.5px] font-study-mono text-slate-500 mt-0.5">
-                      — {vq.source}
+                    <span className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-study-mono text-slate-500 mt-0.5">
+                      <span>— {vq.source}</span>
+                      {vq.isInternetSource && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-bold uppercase bg-sky-100 text-sky-900 border border-sky-300 rounded-xs">
+                          <Globe className="w-2.5 h-2.5" />
+                          Internet Resource · Not Textbook
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -524,7 +533,19 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
 
       {/* Real-World Case Study / Economist Essay Context */}
       <section className="space-y-2.5">
-        <div className={`block p-3.5 border ${accent.borderTint} ${accent.subtleFill} space-y-2 a4-avoid-break`}>
+        <div
+          className={`block p-3.5 border ${
+            spec.realWorldCaseStudy.isInternetSource
+              ? 'border-dashed border-sky-500 bg-sky-50/45'
+              : `${accent.borderTint} ${accent.subtleFill}`
+          } space-y-2 a4-avoid-break`}
+        >
+          {spec.realWorldCaseStudy.isInternetSource && (
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[9.5px] font-study-mono font-bold uppercase tracking-wide bg-sky-900 text-white rounded-xs">
+              <Globe className="w-2.5 h-2.5" />
+              Internet / Economist Case Detail · Not Textbook-Based
+            </div>
+          )}
           <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
             {spec.realWorldCaseStudy.title}
             <span className="block text-[11px] font-normal text-slate-600">{spec.realWorldCaseStudy.subtitle}</span>
@@ -617,13 +638,77 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
     </section>
   );
 
+  const renderInternetSupplementBlock = () => {
+    const sup = spec.internetSupplement;
+    if (!sup) return null;
+    const hasWalkthroughs = (sup.explanatoryWalkthroughs?.length || 0) > 0;
+    const hasExamples = (sup.realWorldExamples?.length || 0) > 0;
+    if (!hasWalkthroughs && !hasExamples) return null;
+
+    return (
+      <section className="space-y-3 p-3.5 border-2 border-dashed border-sky-400 bg-sky-50/45">
+        <div className="space-y-1 a4-heading-keep">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-study-mono font-bold uppercase tracking-wider bg-sky-900 text-white rounded-xs">
+            <Globe className="w-3 h-3" />
+            Internet Explanatory Material · Not Textbook-Based
+          </div>
+          <p className="text-[11px] text-sky-950/85 leading-snug">
+            {sup.disclaimer ||
+              'Supplementary intuitive walkthroughs & relatable real-world / The Economist context gathered from the internet. Main definitions and syllabus concepts above remain strictly from your Cambridge Textbook & Syllabus.'}
+          </p>
+        </div>
+
+        {hasWalkthroughs && (
+          <div className="space-y-2">
+            {sup.explanatoryWalkthroughs.map((item, idx) => (
+              <div
+                key={idx}
+                className="block p-2.5 bg-white border border-sky-200 space-y-1 a4-avoid-break"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-sky-950">{item.title}</span>
+                  <span className="text-[9.5px] font-study-mono text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded-xs">
+                    {item.sourceLabel || 'Web Explanation · Not Textbook'}
+                  </span>
+                </div>
+                <p className="text-[12px] leading-relaxed text-slate-800 whitespace-pre-line">{item.intuition}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {hasExamples && (
+          <div className="space-y-2">
+            <div className="text-[10.5px] font-study-mono font-bold uppercase tracking-wider text-sky-900 a4-heading-keep">
+              Relatable Real-World &amp; The Economist Context
+            </div>
+            {sup.realWorldExamples.map((ex, idx) => (
+              <div
+                key={idx}
+                className="block p-2.5 bg-white border border-sky-200 space-y-1 a4-avoid-break"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900">{ex.title}</span>
+                  <span className="text-[9.5px] font-study-mono text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded-xs">
+                    {ex.sourceLabel || 'The Economist / Web · Not Textbook'}
+                  </span>
+                </div>
+                <p className="text-[12px] leading-relaxed text-slate-800 whitespace-pre-line">{ex.summary}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   const renderWebSourcesBlock = () => {
     if (!spec.webSources || spec.webSources.length === 0) return null;
     return (
-      <section className={`block p-3 border ${accent.borderTint} bg-slate-50/70 space-y-1.5 a4-avoid-break`}>
-        <div className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide ${accent.headingText}`}>
-          <Globe className="w-3.5 h-3.5" />
-          <span>Explanatory Web References (Core Definitions Strictly from Textbook &amp; Syllabus)</span>
+      <section className="block p-3 border border-dashed border-sky-400 bg-sky-50/40 space-y-1.5 a4-avoid-break">
+        <div className="flex items-center gap-1.5 text-[10.5px] font-study-mono font-bold uppercase tracking-wide text-sky-950">
+          <Globe className="w-3.5 h-3.5 text-sky-700" />
+          <span>Internet Reference Links (Not Textbook-Based · Supplementary Only)</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px]">
           {spec.webSources.map((src, i) => (
@@ -632,11 +717,11 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
               href={src.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between gap-2 px-2 py-1 bg-white border border-slate-200 text-slate-700 hover:text-teal-700 hover:border-teal-400 transition-colors"
+              className="flex items-center justify-between gap-2 px-2 py-1 bg-white border border-sky-200 text-slate-700 hover:text-sky-800 hover:border-sky-400 transition-colors"
             >
               <span className="truncate font-medium">{src.title}</span>
-              <span className="inline-flex items-center gap-1 font-study-mono text-[9.5px] text-slate-500 shrink-0">
-                {src.domain || 'source'}
+              <span className="inline-flex items-center gap-1 font-study-mono text-[9.5px] text-sky-700 shrink-0">
+                {src.domain || 'web'}
                 <ExternalLink className="w-2.5 h-2.5 print:hidden" />
               </span>
             </a>
@@ -705,6 +790,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         onStickyColorChange={(stickyColor) => onUpdateSpec?.({ stickyColor })}
         onMarginScratchpadChange={(marginScratchpad) => onUpdateSpec?.({ marginScratchpad })}
         documentHeader={documentHeader}
+        pdfTitle={`${spec.subjectCode || 'AS'}-${spec.title}`}
         fontClassName={fontClass}
       >
       {/* TEMPLATE 2: Divider-Side Sticky Dock (Sticky Notes move to the right margin column beside the divider!) */}
@@ -713,6 +799,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
           <div className="sm:col-span-7 space-y-5">
             {renderTextbookCoreBlocks(false)}
             {renderMarkSchemeBlock(false)}
+            {renderInternetSupplementBlock()}
             {renderWebSourcesBlock()}
           </div>
           <aside className="sm:col-span-5 sm:pl-3 sm:border-l border-dashed border-slate-300 space-y-3">
@@ -742,6 +829,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             </div>
           )}
           {renderTextbookCoreBlocks(false)}
+          {renderInternetSupplementBlock()}
           {renderWebSourcesBlock()}
         </div>
       ) : isCornell ? (
@@ -769,6 +857,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
           <div className="sm:col-span-8 space-y-5">
             {renderTextbookCoreBlocks(false)}
             {renderMarkSchemeBlock(false)}
+            {renderInternetSupplementBlock()}
             {renderWebSourcesBlock()}
           </div>
         </div>
@@ -777,6 +866,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         <article className="space-y-5">
           {renderTextbookCoreBlocks(true)}
           {renderMarkSchemeBlock(true)}
+          {renderInternetSupplementBlock()}
           {renderWebSourcesBlock()}
         </article>
       )}

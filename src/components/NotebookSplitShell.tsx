@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Download,
   Eye,
+  Globe,
   Grid3X3,
   GripHorizontal,
+  Loader2,
   Palette,
   Printer,
   RectangleHorizontal,
@@ -19,6 +22,7 @@ import {
   PaperOrientation,
   StickyTone,
 } from '../types';
+import { downloadA4ElementAsPdf } from '../utils/exportA4Pdf';
 
 export type { StickyTone };
 
@@ -198,7 +202,8 @@ const KIND_LABELS: Record<NoteStickyKind, string> = {
   topical_question: 'Topical Question',
   specimen_question: 'Specimen Question',
   examiner_report: 'Examiner Report',
-  economist_insight: 'Additional Resource / Essay',
+  economist_insight: 'The Economist / Essay',
+  internet_resource: 'Internet Resource (Not Textbook)',
   mark_scheme: 'Mark Scheme',
 };
 
@@ -212,6 +217,8 @@ export function stickyToneForKind(kind?: NoteStickyKind): StickyTone {
       return 'rose';
     case 'economist_insight':
       return 'mint';
+    case 'internet_resource':
+      return 'aqua';
     case 'mark_scheme':
       return 'butter';
     default:
@@ -224,6 +231,7 @@ interface TornPaperclipStickyNoteProps {
   kind?: NoteStickyKind;
   year?: string;
   sourceLabel?: string;
+  isInternetSource?: boolean;
   content?: string;
   points?: string[];
   answerHighlight?: string;
@@ -240,6 +248,7 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
   kind,
   year,
   sourceLabel,
+  isInternetSource = false,
   content,
   points = [],
   answerHighlight,
@@ -251,6 +260,7 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
   compact = false,
 }) => {
   const style = STICKY_TONE_CLASSES[tone] || STICKY_TONE_CLASSES.slate;
+  const markedAsInternet = isInternetSource || kind === 'internet_resource';
 
   return (
     <div className="block relative pt-3.5 pb-1 select-text a4-avoid-break">
@@ -296,13 +306,26 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
                   {KIND_LABELS[kind]}
                 </span>
               )}
+              {markedAsInternet && kind !== 'internet_resource' && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[8.5px] font-study-mono font-bold uppercase tracking-wide rounded-xs bg-sky-900 text-white">
+                  <Globe className="w-2.5 h-2.5" />
+                  Web · Not Textbook
+                </span>
+              )}
               <span className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold leading-snug`}>{title}</span>
             </div>
             {year && <span className={`text-[10px] font-study-mono font-bold ${style.subInk}`}>{year}</span>}
           </div>
 
-          {sourceLabel && (
-            <div className={`text-[10px] font-study-mono ${style.subInk}`}>Source: {sourceLabel}</div>
+          {(sourceLabel || markedAsInternet) && (
+            <div className={`text-[10px] font-study-mono ${style.subInk} flex flex-wrap items-center gap-1.5`}>
+              {sourceLabel && <span>Source: {sourceLabel}</span>}
+              {markedAsInternet && (
+                <span className="font-semibold underline decoration-dotted">
+                  (Internet Resource — Not Textbook-Based)
+                </span>
+              )}
+            </div>
           )}
 
           {hiddenForSelfTest ? (
@@ -379,6 +402,7 @@ interface NotebookSplitShellProps {
   onMarginScratchpadChange?: (text: string) => void;
   toolbarExtra?: React.ReactNode;
   documentHeader?: React.ReactNode;
+  pdfTitle?: string;
   fontClassName?: string;
   children: React.ReactNode;
 }
@@ -401,9 +425,13 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
   onMarginScratchpadChange,
   toolbarExtra,
   documentHeader,
+  pdfTitle,
   fontClassName = 'font-study-sans',
   children,
 }) => {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const [localPaperStyle, setLocalPaperStyle] = useState<NotebookPaperStyle>(controlledPaperStyle || 'lined');
   const [localFlipped, setLocalFlipped] = useState<boolean>(Boolean(controlledFlipped));
   const [localRatio, setLocalRatio] = useState<number>(controlledSplitRatio ?? 60);
@@ -458,6 +486,26 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
     window.setTimeout(() => {
       document.getElementById('a4-dynamic-page-rule')?.remove();
     }, 1000);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!sheetRef.current || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setPdfError('');
+    try {
+      await downloadA4ElementAsPdf({
+        element: sheetRef.current,
+        filename: pdfTitle || 'cambridge-a4-notes',
+        orientation: activeOrientation,
+        paperStyle: activePaperStyle,
+        sheetRatio,
+        splitFlipped: activeFlipped,
+      });
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Unable to generate PDF download.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const marginPatternClass =
@@ -616,14 +664,35 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
 
             <button
               type="button"
+              onClick={handleDownloadPdf}
+              disabled={downloadingPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {downloadingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {downloadingPdf ? 'Generating PDF…' : 'Download A4 PDF'}
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrintA4}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+              title="Open system print dialog"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save A4 PDF
+              Print
             </button>
           </div>
         </div>
+
+        {pdfError && (
+          <div className="text-[11px] text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-1.5">
+            {pdfError}
+          </div>
+        )}
 
         {/* Row 2: Independent Color Editing (Ink/Accent Color + Sticky Note Color inside EVERY template) */}
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-[11px]">
@@ -693,6 +762,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
       {/* REAL PRINTABLE A4 PAPER SHEET */}
       <div className="overflow-x-auto pb-2">
         <div
+          ref={sheetRef}
           style={splitCssVars}
           className={`a4-printable-sheet mx-auto bg-white text-slate-900 border border-slate-300 shadow-[0_6px_24px_rgba(15,23,42,0.12)] ${fontClassName} ${
             activeOrientation === 'landscape'
@@ -740,12 +810,12 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
               />
             )}
 
-            {/* SCREEN-ONLY Margin Sheet Column */}
+            {/* SCREEN & DIRECT-PDF Margin Sheet Column */}
             {hasSheet && (
               <aside
                 className={`a4-pane-sheet w-full relative flex flex-col bg-white text-slate-900 ${marginPatternClass}`}
               >
-                <div className="h-[28px] px-4 flex items-center justify-between print:hidden">
+                <div className="h-[28px] px-4 flex items-center justify-between print:hidden pdf-export-hide">
                   <span className="text-[10px] font-study-mono uppercase tracking-wider text-slate-400">
                     {activePaperStyle} · {sheetRatio}% Sheet
                   </span>
@@ -765,8 +835,14 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
                   }}
                   aria-label="Margin Study Sheet"
                   placeholder="Write your own line-sheet notes here…"
-                  className="w-full flex-1 min-h-[960px] px-4 pt-0 pb-6 bg-transparent resize-none focus:outline-none text-[13.5px] leading-[28px] text-slate-900 placeholder:text-slate-300"
+                  className="pdf-export-hide w-full flex-1 min-h-[960px] px-4 pt-0 pb-6 bg-transparent resize-none focus:outline-none text-[13.5px] leading-[28px] text-slate-900 placeholder:text-slate-300"
                 />
+
+                {activeScratchpad.trim() && (
+                  <div className="hidden a4-pdf-scratchpad-mirror px-4 pt-[28px] pb-6 text-[13.5px] leading-[28px] text-slate-900 whitespace-pre-wrap">
+                    {activeScratchpad}
+                  </div>
+                )}
               </aside>
             )}
 

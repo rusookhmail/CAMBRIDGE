@@ -1437,8 +1437,14 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                     <select
                                       value={sn.kind}
                                       onChange={(e) => {
+                                        const nextKind = e.target.value as NoteStickyKind;
                                         const next = [...(compiledSpec.stickyNotes || [])];
-                                        next[snIdx] = { ...sn, kind: e.target.value as NoteStickyKind };
+                                        next[snIdx] = {
+                                          ...sn,
+                                          kind: nextKind,
+                                          isInternetSource:
+                                            nextKind === 'internet_resource' ? true : sn.isInternetSource,
+                                        };
                                         setCompiledSpec({ ...compiledSpec, stickyNotes: next });
                                       }}
                                       className="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-300 uppercase"
@@ -1446,9 +1452,23 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                       <option value="topical_question">Topical Question</option>
                                       <option value="specimen_question">Specimen Question</option>
                                       <option value="examiner_report">Examiner Report</option>
-                                      <option value="economist_insight">Economist / Resource</option>
+                                      <option value="economist_insight">The Economist / Essay</option>
+                                      <option value="internet_resource">Internet Resource (Not Textbook)</option>
                                       <option value="mark_scheme">Mark Scheme</option>
                                     </select>
+                                    <label className="inline-flex items-center gap-1 text-[10px] text-sky-700 dark:text-sky-300 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(sn.isInternetSource || sn.kind === 'internet_resource')}
+                                        onChange={(e) => {
+                                          const next = [...(compiledSpec.stickyNotes || [])];
+                                          next[snIdx] = { ...sn, isInternetSource: e.target.checked };
+                                          setCompiledSpec({ ...compiledSpec, stickyNotes: next });
+                                        }}
+                                        className="rounded border-slate-300 text-sky-600"
+                                      />
+                                      <span>Web</span>
+                                    </label>
                                     <input
                                       type="text"
                                       value={sn.year || ''}

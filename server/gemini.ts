@@ -2030,6 +2030,7 @@ const COMPILED_NOTE_SCHEMA = {
               properties: {
                 quote: { type: Type.STRING },
                 source: { type: Type.STRING },
+                isInternetSource: { type: Type.BOOLEAN },
               },
               required: ['quote', 'source'],
             },
@@ -2128,6 +2129,7 @@ const COMPILED_NOTE_SCHEMA = {
           },
         },
         impactBullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+        isInternetSource: { type: Type.BOOLEAN },
         diagram: DIAGRAM_SCHEMA,
       },
       required: ['title', 'subtitle', 'narrative', 'keyFigures', 'impactBullets'],
@@ -2162,6 +2164,37 @@ const COMPILED_NOTE_SCHEMA = {
       },
       required: ['title', 'markSchemeTable', 'strongCandidatesDoWell', 'commonCandidatePitfalls'],
     },
+    internetSupplement: {
+      type: Type.OBJECT,
+      properties: {
+        disclaimer: { type: Type.STRING },
+        explanatoryWalkthroughs: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              intuition: { type: Type.STRING },
+              sourceLabel: { type: Type.STRING },
+            },
+            required: ['title', 'intuition'],
+          },
+        },
+        realWorldExamples: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              sourceLabel: { type: Type.STRING },
+            },
+            required: ['title', 'summary'],
+          },
+        },
+      },
+      required: ['disclaimer', 'explanatoryWalkthroughs', 'realWorldExamples'],
+    },
     stickyNotes: {
       type: Type.ARRAY,
       items: {
@@ -2170,11 +2203,19 @@ const COMPILED_NOTE_SCHEMA = {
           id: { type: Type.STRING },
           kind: {
             type: Type.STRING,
-            enum: ['topical_question', 'specimen_question', 'examiner_report', 'economist_insight', 'mark_scheme'],
+            enum: [
+              'topical_question',
+              'specimen_question',
+              'examiner_report',
+              'economist_insight',
+              'internet_resource',
+              'mark_scheme',
+            ],
           },
           title: { type: Type.STRING },
           year: { type: Type.STRING },
           sourceLabel: { type: Type.STRING },
+          isInternetSource: { type: Type.BOOLEAN },
           content: { type: Type.STRING },
           points: { type: Type.ARRAY, items: { type: Type.STRING } },
           anchorSection: {
@@ -2244,16 +2285,16 @@ async function researchTopicExplanatoryMaterial(params: {
 }): Promise<{ explanatoryText: string; webSources: { title: string; url: string; domain?: string }[] }> {
   const ai = getClient();
   const prompt = `You are a Cambridge International AS Level educational researcher for ${params.subjectName} (${params.subjectCode}).
-Research high-quality EXPLANATORY MATERIAL for this topic:
+Research high-quality EXPLANATORY MATERIAL and RELATABLE REAL-WORLD EXAMPLES (including coverage from "The Economist") for this topic:
 "${params.topicPrompt}"
 ${params.instruction ? `Specific student focus: "${params.instruction}"\n` : ''}
 CRITICAL SOURCE RULE:
 - Do NOT redefine core Cambridge syllabus definitions — the student's uploaded Cambridge textbook and syllabus are the sole authority for main definitions and core concepts.
-- Use Google Search strictly to gather rich EXPLANATORY material that helps a student deeply understand and apply the topic:
-  1. Clear, intuitive step-by-step explanations and mechanism walkthroughs ("how and why it works").
-  2. Concrete real-world empirical examples, case studies, data points, and institutional evidence (e.g., central banks, IMF, World Bank, reputable economics/history/scholarly resources).
-  3. Evaluative nuances, limitations, short-run vs long-run distinctions, and essay application insights.
-- Only include verified facts grounded in search results.`;
+- Use Google Search to gather:
+  1. Clear, intuitive step-by-step explanatory walkthroughs and chain-of-reasoning explanations that make the mechanism crystal clear.
+  2. Relatable, concrete real-world stories, consumer/firm examples, policy debates, and empirical figures specifically from "The Economist" (site:economist.com or The Economist reporting) and reputable institutional sources (IMF, World Bank, Bank of England, BBC/FT/academic explainers) that a student can easily remember and cite in essays.
+  3. Evaluative nuances, limitations, short-run vs long-run trade-offs, and contrasting perspectives.
+- Mark clearly which facts came from "The Economist" vs other internet sources. Only include verified facts grounded in search results.`;
 
   try {
     const response = await callWithRetry((model) =>
@@ -2377,9 +2418,14 @@ CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
 5. Pinned Sticky Notes ("stickyNotes" — 4 to 6 sticky notes attached across anchorSections "definition", "primary", "mechanism", "determinants", "case_study", "examiner"):
    - At least one verbatim "topical_question" or "specimen_question" (with year e.g. "2026" or "Specimen").
    - At least one "examiner_report" sticky note quoting critical warnings from Cambridge Examiner Reports.
-   - At least one "economist_insight" sticky note with empirical facts/arguments from uploaded extra resources for 8/12/20-mark essays.
+   - At least one "economist_insight" sticky note with relatable, memorable real-world details from "The Economist" (naming specific countries, everyday consumer goods, firms, policies, and real statistics) that help write strong 8/12/20-mark essays. If those Economist details come from Web Search rather than an uploaded PDF, set "isInternetSource": true and label sourceLabel clearly (e.g. "The Economist (Web) · Not Textbook").
    - At least one "mark_scheme" sticky note quoting exact mark-scheme indicative wording.
-6. STRICT SOURCE HIERARCHY (CRITICAL): Main definitions ("coreDefinition", "formulaOrPrinciple", "keyTerms"), core syllabus concepts, and formal classifications MUST come strictly from the uploaded Cambridge Textbook and Official Syllabus. Use the Web Search Explanatory Material ONLY to add clear explanatory walkthroughs, intuitive step-by-step reasoning, concrete real-world examples, and evaluative depth—never replace textbook/syllabus definitions with generic web definitions.`;
+   - If Web Search is used, also add at least one "internet_resource" (with "isInternetSource": true) sticky note for quick intuitive clarity!
+6. STRICT SOURCE HIERARCHY & TRANSPARENT INTERNET MARKING (CRITICAL):
+   - Main definitions ("coreDefinition", "formulaOrPrinciple", "keyTerms"), core syllabus concepts, and formal classifications MUST come strictly from the uploaded Cambridge Textbook and Official Syllabus.
+   - NEVER present internet-sourced explanations or examples as if they are from the Cambridge textbook!
+   - Put web-researched intuitive walkthroughs and relatable real-world / "The Economist" web examples into "internetSupplement" (setting disclaimer to "Internet explanatory material & relatable real-world examples — NOT Cambridge Textbook or Syllabus based."). If Web Search was NOT used, you may still populate "internetSupplement.realWorldExamples" with relatable "The Economist" case details marked as "The Economist / Real-World Essay Context · Not Textbook" or leave explanatoryWalkthroughs concise.
+   - Set "isInternetSource": true on "realWorldCaseStudy", any "verbatimQuotes", or any "stickyNotes" whenever their content came from internet research rather than an uploaded PDF in the student's workspace.`;
 
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -2426,12 +2472,13 @@ ${JSON.stringify(params.currentNote, null, 2).slice(0, 32000)}
 
 Student's Edit Instruction:
 "${params.instruction}"
-${webResearch.explanatoryText ? `\nSupplementary Web Search Explanatory Material (for intuition, worked examples & evaluative clarity ONLY — keep main definitions & core concepts strictly from textbook/syllabus):\n${webResearch.explanatoryText.slice(0, 9000)}\n` : ''}
+${webResearch.explanatoryText ? `\nSupplementary Web Search Explanatory Material (for intuition, relatable The Economist examples & evaluative clarity ONLY — MUST be clearly marked as internet/non-textbook):\n${webResearch.explanatoryText.slice(0, 9000)}\n` : ''}
 Rules:
 - Apply ONLY what the student asked to change (never oversimplify or strip away textbook detail, verbatimQuotes, or stickyNotes).
-- Keep all main definitions and core concepts strictly faithful to the uploaded Cambridge textbook & syllabus; use any Web Search findings only to add clear explanatory material, real-world examples, and evaluative depth.
+- Keep all main definitions and core concepts strictly faithful to the uploaded Cambridge textbook & syllabus.
+- Any explanation, quote, sticky note, or relatable "The Economist" example added from the internet MUST be explicitly marked with "isInternetSource": true (or placed inside "internetSupplement") so the student sees it is NOT textbook-based.
 - Valid templateId values: "textbook_spread", "concept_atlas", "exam_blueprint", "cornell_dossier".
-- Preserve all untouched sections and stickyNotes accurately.
+- Preserve all untouched sections, internetSupplement, and stickyNotes accurately.
 - Return a brief conversational confirmation in "assistantReply" alongside the complete updated "updatedNote" object.`;
 
   const response = await callWithRetry((model) =>

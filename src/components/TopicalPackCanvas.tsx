@@ -191,6 +191,7 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
       {/* STRICT PORTRAIT A4 ONLY FOR TOPICAL Q&A */}
       <NotebookSplitShell
         documentHeader={documentHeader}
+        pdfTitle={`${pack.subjectCode || 'AS'}-${pack.title}`}
         toolbarExtra={selfTestButton}
         paperStyle={pack.paperStyle || 'lined'}
         splitFlipped={Boolean(pack.splitFlipped)}

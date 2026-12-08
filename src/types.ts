@@ -470,6 +470,7 @@ export type NoteStickyKind =
   | 'specimen_question'
   | 'examiner_report'
   | 'economist_insight'
+  | 'internet_resource'
   | 'mark_scheme';
 
 export interface NoteStickyItem {
@@ -478,6 +479,7 @@ export interface NoteStickyItem {
   title: string;
   year?: string;
   sourceLabel?: string;
+  isInternetSource?: boolean;
   content: string;
   points: string[];
   anchorSection?: 'definition' | 'primary' | 'mechanism' | 'determinants' | 'case_study' | 'examiner';
@@ -487,7 +489,7 @@ export interface NoteDetailSection {
   numberLabel: string;
   heading: string;
   paragraphs: string[];
-  verbatimQuotes?: { quote: string; source: string }[];
+  verbatimQuotes?: { quote: string; source: string; isInternetSource?: boolean }[];
   bulletPoints: string[];
   keyTerms?: { term: string; exactDefinition: string }[];
 }
@@ -537,6 +539,7 @@ export interface CompiledNoteSpec {
     narrative: string;
     keyFigures: { label: string; value: string }[];
     impactBullets: string[];
+    isInternetSource?: boolean;
     diagram?: NoteDiagramSpec;
   };
   scholarsLens: {
@@ -553,6 +556,19 @@ export interface CompiledNoteSpec {
     }[];
     strongCandidatesDoWell: string[];
     commonCandidatePitfalls: string[];
+  };
+  internetSupplement?: {
+    disclaimer: string;
+    explanatoryWalkthroughs: {
+      title: string;
+      intuition: string;
+      sourceLabel?: string;
+    }[];
+    realWorldExamples: {
+      title: string;
+      summary: string;
+      sourceLabel?: string;
+    }[];
   };
   stickyNotes?: NoteStickyItem[];
   webSources?: { title: string; url: string; domain?: string }[];
