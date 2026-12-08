@@ -2209,6 +2209,72 @@ const COMPILED_NOTE_SCHEMA = {
   ],
 };
 
+function extractGroundingSources(
+  response: GenerateContentResponse
+): { title: string; url: string; domain?: string }[] {
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const sources: { title: string; url: string; domain?: string }[] = [];
+  for (const chunk of chunks) {
+    const uri = chunk.web?.uri;
+    const title = chunk.web?.title;
+    if (uri && !seen.has(uri) && (uri.startsWith('https://') || uri.startsWith('http://'))) {
+      seen.add(uri);
+      let domain = '';
+      try {
+        domain = new URL(uri).hostname.replace(/^www\./, '');
+      } catch {
+        domain = '';
+      }
+      sources.push({
+        title: title || domain || 'Verified Reference',
+        url: uri,
+        domain,
+      });
+    }
+  }
+  return sources.slice(0, 8);
+}
+
+async function researchTopicExplanatoryMaterial(params: {
+  subjectName: string;
+  subjectCode: string;
+  topicPrompt: string;
+  instruction?: string;
+}): Promise<{ explanatoryText: string; webSources: { title: string; url: string; domain?: string }[] }> {
+  const ai = getClient();
+  const prompt = `You are a Cambridge International AS Level educational researcher for ${params.subjectName} (${params.subjectCode}).
+Research high-quality EXPLANATORY MATERIAL for this topic:
+"${params.topicPrompt}"
+${params.instruction ? `Specific student focus: "${params.instruction}"\n` : ''}
+CRITICAL SOURCE RULE:
+- Do NOT redefine core Cambridge syllabus definitions — the student's uploaded Cambridge textbook and syllabus are the sole authority for main definitions and core concepts.
+- Use Google Search strictly to gather rich EXPLANATORY material that helps a student deeply understand and apply the topic:
+  1. Clear, intuitive step-by-step explanations and mechanism walkthroughs ("how and why it works").
+  2. Concrete real-world empirical examples, case studies, data points, and institutional evidence (e.g., central banks, IMF, World Bank, reputable economics/history/scholarly resources).
+  3. Evaluative nuances, limitations, short-run vs long-run distinctions, and essay application insights.
+- Only include verified facts grounded in search results.`;
+
+  try {
+    const response = await callWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      })
+    );
+    return {
+      explanatoryText: (response.text ?? '').trim(),
+      webSources: extractGroundingSources(response),
+    };
+  } catch (err) {
+    console.warn('Web search enrichment skipped:', err instanceof Error ? err.message : String(err));
+    return { explanatoryText: '', webSources: [] };
+  }
+}
+
 export async function compileIllustratedNote(params: {
   subjectId: string;
   subjectName: string;
@@ -2216,6 +2282,7 @@ export async function compileIllustratedNote(params: {
   topicPrompt: string;
   templateId: 'textbook_spread' | 'concept_atlas' | 'exam_blueprint' | 'cornell_dossier';
   documentIds: string[];
+  useWebSearch?: boolean;
 }) {
   const ai = getClient();
 
@@ -2223,7 +2290,7 @@ export async function compileIllustratedNote(params: {
     .prepare('SELECT topic_code, title, description FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
     .all(params.subjectId) as { topic_code: string; title: string; description: string }[];
 
-  // Combine explicitly selected documents with automatic subject textbooks, past papers/mark schemes/examiner reports, and Extra (e.g. Economist) resources
+  // Combine explicitly selected documents with automatic syllabus, textbooks, past papers/mark schemes/examiner reports, and Extra resources
   const chosenIds = [...params.documentIds.filter(Boolean)];
   const chosenSet = new Set(chosenIds);
   if (chosenIds.length < 6) {
@@ -2231,9 +2298,9 @@ export async function compileIllustratedNote(params: {
       .prepare(
         `SELECT id FROM documents
          WHERE subject_id = ? AND file_path IS NOT NULL
-           AND section IN ('library', 'extra', 'past_paper')
+           AND section IN ('syllabus', 'library', 'extra', 'past_paper')
          ORDER BY
-           CASE section WHEN 'library' THEN 1 WHEN 'extra' THEN 2 ELSE 3 END,
+           CASE section WHEN 'syllabus' THEN 1 WHEN 'library' THEN 2 WHEN 'extra' THEN 3 ELSE 4 END,
            created_at DESC
          LIMIT 8`
       )
@@ -2245,6 +2312,14 @@ export async function compileIllustratedNote(params: {
       }
     }
   }
+
+  const webResearchPromise = params.useWebSearch
+    ? researchTopicExplanatoryMaterial({
+        subjectName: params.subjectName,
+        subjectCode: params.subjectCode,
+        topicPrompt: params.topicPrompt,
+      })
+    : Promise.resolve({ explanatoryText: '', webSources: [] as { title: string; url: string; domain?: string }[] });
 
   const docContexts: string[] = [];
   const pdfParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
@@ -2269,6 +2344,8 @@ export async function compileIllustratedNote(params: {
     }
   }
 
+  const webResearch = await webResearchPromise;
+
   const prompt = `You are assembling an exhaustive, textbook-exact Cambridge International AS Level revision study sheet for ${params.subjectName} (${params.subjectCode}) onto an A4 printable document.
 
 Topic / Request:
@@ -2278,10 +2355,11 @@ Requested Template ID: "${params.templateId}" (must be set verbatim as templateI
 
 ${syllabusTopics.length > 0 ? `Official Syllabus Context:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}: ${t.description}`).join('\n')}\n` : ''}
 ${docContexts.length > 0 ? `Student's Uploaded Cambridge Textbooks, Syllabus, Marking Schemes, Examiner Reports & Additional Resources (e.g., The Economist):\n${docContexts.join('\n\n')}\n` : ''}
+${webResearch.explanatoryText ? `Supplementary Web Search Explanatory Material (for intuition, worked examples, real-world evidence & evaluation clarity ONLY — DO NOT override textbook/syllabus definitions):\n${webResearch.explanatoryText.slice(0, 12000)}\n` : ''}
 
 CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
 1. DO NOT simplify, dumb down, or summarize away technical detail. Preserve full Cambridge AS Level depth, exact definitions, chains of economic/philosophical/logical reasoning, mathematical formulas, assumptions, edge cases, and caveats so the student misses NOTHING!
-2. DIRECTLY QUOTE THE TEXTBOOK & ADDITIONAL RESOURCES: Combine the uploaded Cambridge textbook(s), official mark schemes, examiner reports, and extra resources (like The Economist) topic-wise into a rich, structured cocktail.
+2. DIRECTLY QUOTE THE TEXTBOOK & ADDITIONAL RESOURCES: Combine the uploaded Cambridge textbook(s), syllabus, official mark schemes, examiner reports, and extra resources (like The Economist) topic-wise into a rich, structured cocktail.
 3. "detailedSections" (REQUIRED — produce 5 to 8 thorough, numbered academic sections e.g. "1.", "2.", "3.", ...):
    - Every section must contain multiple detailed prose paragraphs preserving all nuance from the textbook & extra articles.
    - Include "verbatimQuotes" with exact verbatim passages/definitions copied directly from the uploaded Textbook, Syllabus, Mark Scheme, or Economist/extra articles (with clear "source" label!).
@@ -2300,7 +2378,8 @@ CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
    - At least one verbatim "topical_question" or "specimen_question" (with year e.g. "2026" or "Specimen").
    - At least one "examiner_report" sticky note quoting critical warnings from Cambridge Examiner Reports.
    - At least one "economist_insight" sticky note with empirical facts/arguments from uploaded extra resources for 8/12/20-mark essays.
-   - At least one "mark_scheme" sticky note quoting exact mark-scheme indicative wording.`;
+   - At least one "mark_scheme" sticky note quoting exact mark-scheme indicative wording.
+6. STRICT SOURCE HIERARCHY (CRITICAL): Main definitions ("coreDefinition", "formulaOrPrinciple", "keyTerms"), core syllabus concepts, and formal classifications MUST come strictly from the uploaded Cambridge Textbook and Official Syllabus. Use the Web Search Explanatory Material ONLY to add clear explanatory walkthroughs, intuitive step-by-step reasoning, concrete real-world examples, and evaluative depth—never replace textbook/syllabus definitions with generic web definitions.`;
 
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -2318,14 +2397,28 @@ CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
     })
   );
 
-  return parseGeminiJson(response.text, {} as Record<string, unknown>);
+  const compiled = parseGeminiJson(response.text, {} as Record<string, unknown>);
+  if (webResearch.webSources.length > 0) {
+    compiled.webSources = webResearch.webSources;
+  }
+  return compiled;
 }
 
 export async function editCompiledIllustratedNote(params: {
   currentNote: Record<string, unknown>;
   instruction: string;
+  useWebSearch?: boolean;
 }) {
   const ai = getClient();
+  const webResearch = params.useWebSearch
+    ? await researchTopicExplanatoryMaterial({
+        subjectName: String(params.currentNote.subjectName || 'Cambridge AS Subject'),
+        subjectCode: String(params.currentNote.subjectCode || ''),
+        topicPrompt: String(params.currentNote.title || params.instruction),
+        instruction: params.instruction,
+      })
+    : { explanatoryText: '', webSources: [] as { title: string; url: string; domain?: string }[] };
+
   const prompt = `You are editing a student's compiled Cambridge International AS Level Concept Notes A4 sheet and/or switching its visual template based on their exact request.
 
 Current Compiled Note JSON (contains full textbook notes, detailedSections, stickyNotes, and templateId):
@@ -2333,9 +2426,10 @@ ${JSON.stringify(params.currentNote, null, 2).slice(0, 32000)}
 
 Student's Edit Instruction:
 "${params.instruction}"
-
+${webResearch.explanatoryText ? `\nSupplementary Web Search Explanatory Material (for intuition, worked examples & evaluative clarity ONLY — keep main definitions & core concepts strictly from textbook/syllabus):\n${webResearch.explanatoryText.slice(0, 9000)}\n` : ''}
 Rules:
 - Apply ONLY what the student asked to change (never oversimplify or strip away textbook detail, verbatimQuotes, or stickyNotes).
+- Keep all main definitions and core concepts strictly faithful to the uploaded Cambridge textbook & syllabus; use any Web Search findings only to add clear explanatory material, real-world examples, and evaluative depth.
 - Valid templateId values: "textbook_spread", "concept_atlas", "exam_blueprint", "cornell_dossier".
 - Preserve all untouched sections and stickyNotes accurately.
 - Return a brief conversational confirmation in "assistantReply" alongside the complete updated "updatedNote" object.`;
@@ -2375,11 +2469,26 @@ Rules:
       'accentColor',
       'stickyColor',
       'marginScratchpad',
+      'webSources',
     ];
     for (const k of layoutKeys) {
       if (params.currentNote[k] !== undefined && parsed.updatedNote[k] === undefined) {
         parsed.updatedNote[k] = params.currentNote[k];
       }
+    }
+    if (webResearch.webSources.length > 0) {
+      const existing = Array.isArray(parsed.updatedNote.webSources)
+        ? (parsed.updatedNote.webSources as { title: string; url: string; domain?: string }[])
+        : [];
+      const merged = [...existing];
+      const seen = new Set(existing.map((s) => s.url));
+      for (const ws of webResearch.webSources) {
+        if (!seen.has(ws.url)) {
+          seen.add(ws.url);
+          merged.push(ws);
+        }
+      }
+      parsed.updatedNote.webSources = merged.slice(0, 10);
     }
   }
 

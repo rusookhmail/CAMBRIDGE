@@ -1621,6 +1621,15 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
     }
   }
 
+  const webSources = (spec as { webSources?: { title: string; url: string; domain?: string }[] }).webSources;
+  if (webSources?.length) {
+    lines.push('## Explanatory Web References (Core Definitions from Textbook & Syllabus)');
+    for (const ws of webSources) {
+      lines.push(`- [${ws.title}](${ws.url})${ws.domain ? ` (${ws.domain})` : ''}`);
+    }
+    lines.push('');
+  }
+
   if (s.marginScratchpad?.trim()) {
     lines.push('## Margin Notebook Notes', '', s.marginScratchpad.trim(), '');
   }
@@ -1630,11 +1639,12 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
 
 app.post('/api/notes/compile', async (req, res) => {
   try {
-    const { subjectId, topicPrompt, templateId, documentIds } = req.body as {
+    const { subjectId, topicPrompt, templateId, documentIds, useWebSearch } = req.body as {
       subjectId?: string;
       topicPrompt?: string;
       templateId?: 'textbook_spread' | 'concept_atlas' | 'exam_blueprint' | 'cornell_dossier';
       documentIds?: string[];
+      useWebSearch?: boolean;
     };
     if (!subjectId || !topicPrompt?.trim()) {
       res.status(400).json({ error: 'Please select a subject and enter the topic you want to compile.' });
@@ -1657,6 +1667,7 @@ app.post('/api/notes/compile', async (req, res) => {
       topicPrompt: topicPrompt.trim(),
       templateId: cleanTemplate,
       documentIds: Array.isArray(documentIds) ? documentIds : [],
+      useWebSearch: Boolean(useWebSearch),
     });
 
     res.json({ noteSpec: compiled });
@@ -1667,9 +1678,10 @@ app.post('/api/notes/compile', async (req, res) => {
 
 app.post('/api/notes/compile/edit', async (req, res) => {
   try {
-    const { currentNote, instruction } = req.body as {
+    const { currentNote, instruction, useWebSearch } = req.body as {
       currentNote?: Record<string, unknown>;
       instruction?: string;
+      useWebSearch?: boolean;
     };
     if (!currentNote || !instruction?.trim()) {
       res.status(400).json({ error: 'Please enter what you would like to change in the text or template.' });
@@ -1679,6 +1691,7 @@ app.post('/api/notes/compile/edit', async (req, res) => {
     const result = await editCompiledIllustratedNote({
       currentNote,
       instruction: instruction.trim(),
+      useWebSearch: Boolean(useWebSearch),
     });
     res.json(result);
   } catch (err) {

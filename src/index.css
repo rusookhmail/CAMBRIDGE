@@ -278,8 +278,16 @@
   }
 
   .a4-avoid-break {
-    break-inside: avoid;
-    page-break-inside: avoid;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    -webkit-column-break-inside: avoid !important;
+  }
+
+  table.a4-avoid-break,
+  tr.a4-avoid-break,
+  blockquote.a4-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 

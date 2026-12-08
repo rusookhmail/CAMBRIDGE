@@ -253,26 +253,28 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
               {visibleQuestions.map((q, idx) => (
                 <div
                   key={q.id || idx}
-                  className={`grid grid-cols-1 md:grid-cols-12 gap-4 pb-4 border-b ${accent.borderTint} items-start a4-avoid-break`}
+                  className={`block pb-4 border-b ${accent.borderTint} a4-avoid-break`}
                 >
-                  <div className="md:col-span-7 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className={`px-1.5 py-0.5 text-[10.5px] font-study-mono font-bold rounded-xs ${accent.badgeBg}`}>
-                          {q.year}
-                        </span>
-                        <span className={`text-xs font-bold ${accent.headingText}`}>
-                          {idx + 1}. {q.questionNumber}
-                        </span>
-                        <span className="text-[11px] text-slate-500">{q.paperVariant}</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                    <div className="sm:col-span-7 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-1.5 py-0.5 text-[10.5px] font-study-mono font-bold rounded-xs ${accent.badgeBg}`}>
+                            {q.year}
+                          </span>
+                          <span className={`text-xs font-bold ${accent.headingText}`}>
+                            {idx + 1}. {q.questionNumber}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{q.paperVariant}</span>
+                        </div>
+                        <span className="text-[11px] font-study-mono font-semibold text-slate-700">[{q.marks}]</span>
                       </div>
-                      <span className="text-[11px] font-study-mono font-semibold text-slate-700">[{q.marks}]</span>
+                      <div className="text-[12.5px] text-slate-900 leading-relaxed whitespace-pre-line">
+                        {q.questionText}
+                      </div>
                     </div>
-                    <div className="text-[12.5px] text-slate-900 leading-relaxed whitespace-pre-line">
-                      {q.questionText}
-                    </div>
+                    <div className="sm:col-span-5">{renderStickyForQuestion(q, true)}</div>
                   </div>
-                  <div className="md:col-span-5">{renderStickyForQuestion(q, true)}</div>
                 </div>
               ))}
             </div>
@@ -298,28 +300,37 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
             </div>
           ) : templateId === 'coral_pop' ? (
             /* TEMPLATE 4: Two-Column Exam Broadsheet */
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              {visibleQuestions.map((q, idx) => (
-                <article key={q.id || idx} className={`p-3 border ${accent.borderTint} space-y-2 a4-avoid-break`}>
-                  <div className="flex items-center justify-between gap-1.5 border-b border-slate-200 pb-1">
-                    <span className={`px-1.5 py-0.5 text-[10px] font-study-mono font-bold ${accent.badgeBg}`}>
-                      {q.year} · {q.questionNumber}
-                    </span>
-                    <span className="text-[10.5px] font-study-mono text-slate-600">[{q.marks}]</span>
+            <div className="space-y-4">
+              {Array.from({ length: Math.ceil(visibleQuestions.length / 2) }, (_, pairIdx) => {
+                const pair = visibleQuestions.slice(pairIdx * 2, pairIdx * 2 + 2);
+                return (
+                  <div key={pairIdx} className="block a4-avoid-break">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                      {pair.map((q, idx) => (
+                        <article key={q.id || `${pairIdx}-${idx}`} className={`block p-3 border ${accent.borderTint} space-y-2 a4-avoid-break`}>
+                          <div className="flex items-center justify-between gap-1.5 border-b border-slate-200 pb-1">
+                            <span className={`px-1.5 py-0.5 text-[10px] font-study-mono font-bold ${accent.badgeBg}`}>
+                              {q.year} · {q.questionNumber}
+                            </span>
+                            <span className="text-[10.5px] font-study-mono text-slate-600">[{q.marks}]</span>
+                          </div>
+                          <div className="text-[11px] font-study-mono text-slate-500">{q.paperVariant}</div>
+                          <div className="text-[12px] leading-snug text-slate-900 whitespace-pre-line">
+                            {q.questionText}
+                          </div>
+                          {renderStickyForQuestion(q, true)}
+                        </article>
+                      ))}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-study-mono text-slate-500">{q.paperVariant}</div>
-                  <div className="text-[12px] leading-snug text-slate-900 whitespace-pre-line">
-                    {q.questionText}
-                  </div>
-                  {renderStickyForQuestion(q, true)}
-                </article>
-              ))}
+                );
+              })}
             </div>
           ) : templateId === 'emerald_atelier' ? (
             /* TEMPLATE 5: Formal Mark-Scheme Ledger Table */
             <table className="w-full border-collapse border border-slate-400 text-left">
               <thead>
-                <tr className={`${accent.badgeBg} text-[11px] font-study-mono`}>
+                <tr className={`${accent.badgeBg} text-[11px] font-study-mono a4-avoid-break`}>
                   <th className="px-2.5 py-1.5 border border-slate-400 w-24">Year / Ref</th>
                   <th className="px-2.5 py-1.5 border border-slate-400">Verbatim Question &amp; Sticky Mark Scheme</th>
                   <th className="px-2.5 py-1.5 border border-slate-400 w-16 text-right">Marks</th>
@@ -356,12 +367,12 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
                   if (yearQs.length === 0) return null;
                   return (
                     <section key={yr} className="space-y-2.5">
-                      <div className={`px-2.5 py-1 text-xs font-study-mono font-bold uppercase tracking-wider ${accent.badgeBg}`}>
+                      <div className={`px-2.5 py-1 text-xs font-study-mono font-bold uppercase tracking-wider ${accent.badgeBg} a4-heading-keep`}>
                         Year {yr} Questions &amp; Mark Schemes ({yearQs.length})
                       </div>
                       <div className="space-y-3">
                         {yearQs.map((q, qIdx) => (
-                          <div key={q.id || qIdx} className="pl-2 border-l-2 border-slate-300 space-y-1.5 a4-avoid-break">
+                          <div key={q.id || qIdx} className="block pl-2 border-l-2 border-slate-300 space-y-1.5 a4-avoid-break">
                             <div className="flex items-center justify-between text-[11px]">
                               <span className={`font-bold ${accent.headingText}`}>
                                 {q.questionNumber} · {q.paperVariant} ({q.session})
@@ -374,10 +385,19 @@ export const TopicalPackCanvas: React.FC<TopicalPackCanvasProps> = ({
                           </div>
                         ))}
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                        {yearQs.map((q) => (
-                          <div key={`sticky-${q.id}`}>{renderStickyForQuestion(q, true)}</div>
-                        ))}
+                      <div className="space-y-2.5 pt-1">
+                        {Array.from({ length: Math.ceil(yearQs.length / 2) }, (_, pairIdx) => {
+                          const pair = yearQs.slice(pairIdx * 2, pairIdx * 2 + 2);
+                          return (
+                            <div key={pairIdx} className="block a4-avoid-break">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {pair.map((q) => (
+                                  <div key={`sticky-${q.id}`}>{renderStickyForQuestion(q, true)}</div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </section>
                   );

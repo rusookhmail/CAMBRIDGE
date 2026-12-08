@@ -253,7 +253,7 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
   const style = STICKY_TONE_CLASSES[tone] || STICKY_TONE_CLASSES.slate;
 
   return (
-    <div className="relative pt-3.5 pb-1 select-text a4-avoid-break">
+    <div className="block relative pt-3.5 pb-1 select-text a4-avoid-break">
       {/* Realistic Paperclip SVG clipped over top-right edge */}
       <svg
         aria-hidden="true"

@@ -6,6 +6,7 @@ import {
   Edit3,
   FileText,
   FolderOpen,
+  Globe,
   LayoutTemplate,
   Loader2,
   Maximize2,
@@ -113,6 +114,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [compiledTopicalPack, setCompiledTopicalPack] = useState<CompiledTopicalPack | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [compiling, setCompiling] = useState(false);
+  const [useWebSearch, setUseWebSearch] = useState(true);
 
   // Split vs Full A4 preview + Text vs Template inspector
   const [previewLayout, setPreviewLayout] = useState<'split' | 'full'>('full');
@@ -265,6 +267,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             topicPrompt: promptToUse,
             templateId,
             documentIds: selectedDocIds,
+            useWebSearch,
           }),
         });
         setCompiledSpec(res.noteSpec);
@@ -319,6 +322,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             body: JSON.stringify({
               currentNote: compiledSpec,
               instruction: msg,
+              useWebSearch,
             }),
           }
         );
@@ -776,7 +780,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               </div>
             </div>
 
-            {/* Topic starters */}
+            {/* Topic starters + Web Search Explanatory Option (Concept Notes) */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Topic starters:</span>
@@ -792,6 +796,24 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                   </button>
                 ))}
               </div>
+
+              {compilerFlavor === 'illustrated' && (
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={useWebSearch}
+                    onChange={(e) => setUseWebSearch(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <Globe className={`w-3.5 h-3.5 ${useWebSearch ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400'}`} />
+                  <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                    Web Search Explanations
+                  </span>
+                  <span className="hidden sm:inline text-[10.5px] text-slate-500 dark:text-slate-400">
+                    (adds examples &amp; clarity; definitions stay strictly Textbook &amp; Syllabus)
+                  </span>
+                </label>
+              )}
             </div>
 
             {subjectDocs.length > 0 && (
@@ -1517,9 +1539,23 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
                     {/* Optional AI Edit Chat inside Left Inspector */}
                     <div className="border-t border-slate-200/80 dark:border-slate-800 bg-[#F4F8FA]/80 dark:bg-[#0D141F]/90 p-4 space-y-3">
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-teal-500" />
-                        Optional Assistant Refinement
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-teal-500" />
+                          Optional Assistant Refinement
+                        </div>
+                        {compilerFlavor === 'illustrated' && (
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={useWebSearch}
+                              onChange={(e) => setUseWebSearch(e.target.checked)}
+                              className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                            />
+                            <Globe className="w-3 h-3 text-teal-600 dark:text-teal-400" />
+                            <span>Web Search</span>
+                          </label>
+                        )}
                       </div>
 
                       {editLog.length > 0 && (
@@ -1600,6 +1636,18 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                         placeholder="Ask to edit any verbatim section, add a sticky note, or switch layout template…"
                         className="flex-1 min-w-[220px] px-3.5 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
                       />
+                      {compilerFlavor === 'illustrated' && (
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={useWebSearch}
+                            onChange={(e) => setUseWebSearch(e.target.checked)}
+                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                          <span>Web Search</span>
+                        </label>
+                      )}
                       <button
                         type="submit"
                         disabled={applyingEdit || !editInstruction.trim()}

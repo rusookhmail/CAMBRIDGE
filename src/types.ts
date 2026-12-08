@@ -555,6 +555,7 @@ export interface CompiledNoteSpec {
     commonCandidatePitfalls: string[];
   };
   stickyNotes?: NoteStickyItem[];
+  webSources?: { title: string; url: string; domain?: string }[];
   paperStyle?: NotebookPaperStyle;
   splitFlipped?: boolean;
   splitRatio?: number;

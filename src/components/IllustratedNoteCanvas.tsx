@@ -5,6 +5,8 @@ import {
   ArrowUp,
   Check,
   Compass,
+  ExternalLink,
+  Globe,
   Quote,
   X,
 } from 'lucide-react';
@@ -336,7 +338,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       <div className="space-y-5">
         {sections.map((sec, sIdx) => (
           <section key={sIdx} className="space-y-2">
-            <h3 className={`text-[15px] font-bold ${accent.headingText} border-b ${accent.borderTint} pb-0.5`}>
+            <h3 className={`text-[15px] font-bold ${accent.headingText} border-b ${accent.borderTint} pb-0.5 a4-heading-keep`}>
               {sec.numberLabel ? `${sec.numberLabel} ` : ''}
               {sec.heading}
             </h3>
@@ -348,7 +350,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             ))}
 
             {sec.keyTerms && sec.keyTerms.length > 0 && (
-              <div className={`p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1`}>
+              <div className={`block p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1 a4-avoid-break`}>
                 {sec.keyTerms.map((kt, ki) => (
                   <div key={ki} className="text-[12px] leading-snug">
                     <span className={`font-bold ${accent.headingText}`}>{kt.term}: </span>
@@ -361,7 +363,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             {sec.verbatimQuotes?.map((vq, qi) => (
               <blockquote
                 key={qi}
-                className={`pl-3 pr-2 py-1.5 border-l-2 ${accent.ruleBorder} bg-slate-50/80 text-[12px] leading-relaxed text-slate-800`}
+                className={`block pl-3 pr-2 py-1.5 border-l-2 ${accent.ruleBorder} bg-slate-50/80 text-[12px] leading-relaxed text-slate-800 a4-avoid-break`}
               >
                 <div className="flex items-start gap-1.5">
                   <Quote className="w-3 h-3 mt-1 shrink-0 text-slate-400" />
@@ -378,7 +380,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             {sec.bulletPoints && sec.bulletPoints.length > 0 && (
               <ul className={`pl-5 list-disc space-y-1 ${bodyTextClass}`}>
                 {sec.bulletPoints.map((bp, bi) => (
-                  <li key={bi} className="whitespace-pre-line">
+                  <li key={bi} className="whitespace-pre-line a4-avoid-break">
                     {bp}
                   </li>
                 ))}
@@ -395,12 +397,12 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
     <div className="space-y-5">
       {/* 1. Core Syllabus Definition & Formula */}
       <section className="space-y-1.5">
-        <h3 className={`text-[15px] font-bold ${accent.headingText}`}>
+        <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
           1. {spec.coreDefinitionTitle}
         </h3>
         <p className={bodyTextClass}>{spec.coreDefinition}</p>
         {spec.formulaOrPrinciple && (
-          <div className={`px-3 py-1.5 border ${accent.borderTint} ${accent.subtleFill} font-study-mono text-[11.5px] font-semibold ${accent.headingText}`}>
+          <div className={`block px-3 py-1.5 border ${accent.borderTint} ${accent.subtleFill} font-study-mono text-[11.5px] font-semibold ${accent.headingText} a4-avoid-break`}>
             {spec.formulaOrPrinciple}
           </div>
         )}
@@ -415,7 +417,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         </>
       ) : (
         <section className="space-y-2">
-          <h3 className={`text-[15px] font-bold ${accent.headingText}`}>
+          <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
             2. {spec.primarySectionTitle}
           </h3>
           <p className={bodyTextClass}>{spec.primaryIntro}</p>
@@ -425,84 +427,88 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
 
       {/* Classification Table */}
       {spec.classificationTable?.headers?.length > 0 && (
-        <section className="space-y-2 a4-avoid-break">
-          <h4 className={`text-xs font-bold uppercase tracking-wide ${accent.headingText}`}>
+        <section className="block space-y-2 a4-avoid-break">
+          <h4 className={`text-xs font-bold uppercase tracking-wide ${accent.headingText} a4-heading-keep`}>
             Reference Matrix &amp; Classifications
           </h4>
-          <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400">
-            <thead>
-              <tr className={accent.badgeBg}>
-                {spec.classificationTable.headers.map((h, i) => (
-                  <th key={i} className="px-2.5 py-1.5 font-semibold border border-slate-400">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {spec.classificationTable.rows.map((row, rIdx) => (
-                <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
-                  {row.map((cell, cIdx) => (
-                    <td
-                      key={cIdx}
-                      className={`px-2.5 py-1.5 border border-slate-300 align-top ${
-                        cIdx === 0 ? 'font-study-mono font-semibold text-slate-900' : 'text-slate-800'
-                      }`}
-                    >
-                      {cell}
-                    </td>
+          <div className="block a4-avoid-break">
+            <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400 a4-avoid-break">
+              <thead>
+                <tr className={`${accent.badgeBg} a4-avoid-break`}>
+                  {spec.classificationTable.headers.map((h, i) => (
+                    <th key={i} className="px-2.5 py-1.5 font-semibold border border-slate-400">
+                      {h}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {spec.classificationTable.rows.map((row, rIdx) => (
+                  <tr key={rIdx} className={`${rIdx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} a4-avoid-break`}>
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className={`px-2.5 py-1.5 border border-slate-300 align-top ${
+                          cIdx === 0 ? 'font-study-mono font-semibold text-slate-900' : 'text-slate-800'
+                        }`}
+                      >
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
       {/* Visual Diagram & Analytical Mechanism */}
       <section className="space-y-2.5">
-        <h3 className={`text-[15px] font-bold ${accent.headingText}`}>
+        <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
           {spec.slopeOrNuanceCallout.title}
         </h3>
         <p className={bodyTextClass}>{spec.slopeOrNuanceCallout.summary}</p>
         <NoteDiagramSvg diagram={spec.slopeOrNuanceCallout.diagram} />
         <ul className="pl-5 list-disc space-y-0.5 text-[12px] text-slate-800">
           {spec.slopeOrNuanceCallout.annotations.map((ann, idx) => (
-            <li key={idx}>{ann}</li>
+            <li key={idx} className="a4-avoid-break">{ann}</li>
           ))}
         </ul>
       </section>
 
       <section className="space-y-2.5">
-        <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
-          {spec.trOrMechanismSection.title}
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {spec.trOrMechanismSection.columns.map((col, idx) => (
-            <div key={idx} className={`p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1`}>
-              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-slate-900">
-                <TrendArrow trend={col.trend} />
-                <span>{col.heading}</span>
+        <div className="block a4-avoid-break space-y-2.5">
+          <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
+            {spec.trOrMechanismSection.title}
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {spec.trOrMechanismSection.columns.map((col, idx) => (
+              <div key={idx} className={`p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1 a4-avoid-break`}>
+                <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-slate-900">
+                  <TrendArrow trend={col.trend} />
+                  <span>{col.heading}</span>
+                </div>
+                <ul className="space-y-0.5 text-[11.5px] text-slate-800 leading-snug">
+                  {col.bullets.map((b, bi) => (
+                    <li key={bi}>• {b}</li>
+                  ))}
+                </ul>
               </div>
-              <ul className="space-y-0.5 text-[11.5px] text-slate-800 leading-snug">
-                {col.bullets.map((b, bi) => (
-                  <li key={bi}>• {b}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
         {withInlineStickies && renderAnchoredStickies('mechanism')}
       </section>
 
       {/* Determinants */}
       <section className="space-y-2">
-        <h3 className={`text-[15px] font-bold ${accent.headingText}`}>
+        <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
           {spec.determinantsSection.title}
         </h3>
         <div className="space-y-1.5">
           {spec.determinantsSection.items.map((item, idx) => (
-            <div key={idx} className={`${bodyTextClass} border-b border-slate-200 pb-1.5`}>
+            <div key={idx} className={`${bodyTextClass} border-b border-slate-200 pb-1.5 a4-avoid-break`}>
               <span className={`font-bold ${accent.headingText}`}>{item.heading}</span>
               {item.contrastPair && (
                 <span className="ml-2 text-[10.5px] font-study-mono text-slate-500">
@@ -517,30 +523,32 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       </section>
 
       {/* Real-World Case Study / Economist Essay Context */}
-      <section className={`p-3.5 border ${accent.borderTint} ${accent.subtleFill} space-y-2`}>
-        <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
-          {spec.realWorldCaseStudy.title}
-          <span className="block text-[11px] font-normal text-slate-600">{spec.realWorldCaseStudy.subtitle}</span>
+      <section className="space-y-2.5">
+        <div className={`block p-3.5 border ${accent.borderTint} ${accent.subtleFill} space-y-2 a4-avoid-break`}>
+          <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
+            {spec.realWorldCaseStudy.title}
+            <span className="block text-[11px] font-normal text-slate-600">{spec.realWorldCaseStudy.subtitle}</span>
+          </div>
+          <p className={bodyTextClass}>{spec.realWorldCaseStudy.narrative}</p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            {spec.realWorldCaseStudy.keyFigures.map((fig, idx) => (
+              <div key={idx} className="px-2.5 py-1 bg-white border border-slate-300 text-[11px]">
+                <span className="text-slate-500">{fig.label}: </span>
+                <span className="font-study-mono font-bold text-slate-900">{fig.value}</span>
+              </div>
+            ))}
+          </div>
+          <ul className="pl-4 list-disc space-y-0.5 text-[12px] text-slate-800">
+            {spec.realWorldCaseStudy.impactBullets.map((b, i) => (
+              <li key={i}>{b}</li>
+            ))}
+          </ul>
         </div>
-        <p className={bodyTextClass}>{spec.realWorldCaseStudy.narrative}</p>
-        <div className="flex flex-wrap gap-3 pt-1">
-          {spec.realWorldCaseStudy.keyFigures.map((fig, idx) => (
-            <div key={idx} className="px-2.5 py-1 bg-white border border-slate-300 text-[11px]">
-              <span className="text-slate-500">{fig.label}: </span>
-              <span className="font-study-mono font-bold text-slate-900">{fig.value}</span>
-            </div>
-          ))}
-        </div>
-        <ul className="pl-4 list-disc space-y-0.5 text-[12px] text-slate-800">
-          {spec.realWorldCaseStudy.impactBullets.map((b, i) => (
-            <li key={i}>{b}</li>
-          ))}
-        </ul>
         {withInlineStickies && renderAnchoredStickies('case_study')}
       </section>
 
       {/* Scholar's Lens */}
-      <section className={`pl-3 py-1 border-l-2 ${accent.ruleBorder} space-y-1`}>
+      <section className={`block pl-3 py-1 border-l-2 ${accent.ruleBorder} space-y-1 a4-avoid-break`}>
         <div className={`text-xs font-bold ${accent.headingText}`}>{spec.scholarsLens.title}</div>
         <p className="text-[12px] italic text-slate-900">“{spec.scholarsLens.quoteOrPrinciple}”</p>
         <p className="text-[11.5px] text-slate-700">{spec.scholarsLens.whyItMatters}</p>
@@ -554,51 +562,89 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         {spec.examinerNotesSection.title}
       </div>
 
-      <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400">
-        <thead>
-          <tr className="bg-slate-100 text-slate-900">
-            <th className="px-2.5 py-1.5 font-bold border border-slate-400">Focus</th>
-            <th className="px-2.5 py-1.5 font-bold border border-slate-400">Official Indicative Content</th>
-            <th className="px-2.5 py-1.5 font-bold border border-slate-400 text-right">Marks</th>
-          </tr>
-        </thead>
-        <tbody>
-          {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
-            <tr key={idx}>
-              <td className="px-2.5 py-1.5 font-semibold border border-slate-300 align-top">{row.questionFocus}</td>
-              <td className="px-2.5 py-1.5 text-slate-800 border border-slate-300">{row.indicativeContent}</td>
-              <td className="px-2.5 py-1.5 font-study-mono text-right border border-slate-300 align-top tabular-nums">
-                {row.marks}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {spec.examinerNotesSection.markSchemeTable?.length > 0 && (
+        <div className="block a4-avoid-break">
+          <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400 a4-avoid-break">
+            <thead>
+              <tr className="bg-slate-100 text-slate-900 a4-avoid-break">
+                <th className="px-2.5 py-1.5 font-bold border border-slate-400">Focus</th>
+                <th className="px-2.5 py-1.5 font-bold border border-slate-400">Official Indicative Content</th>
+                <th className="px-2.5 py-1.5 font-bold border border-slate-400 text-right">Marks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
+                <tr key={idx} className="a4-avoid-break">
+                  <td className="px-2.5 py-1.5 font-semibold border border-slate-300 align-top">{row.questionFocus}</td>
+                  <td className="px-2.5 py-1.5 text-slate-800 border border-slate-300">{row.indicativeContent}</td>
+                  <td className="px-2.5 py-1.5 font-study-mono text-right border border-slate-300 align-top tabular-nums">
+                    {row.marks}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11.5px]">
-        <div className="space-y-1">
-          <div className="font-bold text-emerald-900">Strong Candidate Benchmarks</div>
-          {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
-            <div key={i} className="flex items-start gap-1.5">
-              <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-              <span>{item}</span>
+      {(spec.examinerNotesSection.strongCandidatesDoWell?.length > 0 ||
+        spec.examinerNotesSection.commonCandidatePitfalls?.length > 0) && (
+        <div className="block a4-avoid-break">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11.5px]">
+            <div className="space-y-1 a4-avoid-break">
+              <div className="font-bold text-emerald-900">Strong Candidate Benchmarks</div>
+              {spec.examinerNotesSection.strongCandidatesDoWell.map((item, i) => (
+                <div key={i} className="flex items-start gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        <div className="space-y-1">
-          <div className="font-bold text-rose-900">Principal Examiner Pitfalls</div>
-          {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
-            <div key={i} className="flex items-start gap-1.5">
-              <X className="w-3.5 h-3.5 text-rose-700 shrink-0 mt-0.5" />
-              <span>{item}</span>
+            <div className="space-y-1 a4-avoid-break">
+              <div className="font-bold text-rose-900">Principal Examiner Pitfalls</div>
+              {spec.examinerNotesSection.commonCandidatePitfalls.map((item, i) => (
+                <div key={i} className="flex items-start gap-1.5">
+                  <X className="w-3.5 h-3.5 text-rose-700 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {withInlineStickies && renderAnchoredStickies('examiner')}
     </section>
   );
+
+  const renderWebSourcesBlock = () => {
+    if (!spec.webSources || spec.webSources.length === 0) return null;
+    return (
+      <section className={`block p-3 border ${accent.borderTint} bg-slate-50/70 space-y-1.5 a4-avoid-break`}>
+        <div className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide ${accent.headingText}`}>
+          <Globe className="w-3.5 h-3.5" />
+          <span>Explanatory Web References (Core Definitions Strictly from Textbook &amp; Syllabus)</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px]">
+          {spec.webSources.map((src, i) => (
+            <a
+              key={src.url + i}
+              href={src.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between gap-2 px-2 py-1 bg-white border border-slate-200 text-slate-700 hover:text-teal-700 hover:border-teal-400 transition-colors"
+            >
+              <span className="truncate font-medium">{src.title}</span>
+              <span className="inline-flex items-center gap-1 font-study-mono text-[9.5px] text-slate-500 shrink-0">
+                {src.domain || 'source'}
+                <ExternalLink className="w-2.5 h-2.5 print:hidden" />
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+    );
+  };
 
   // Clean A4 Document Header (varies cleanly with template + accentColor)
   const documentHeader = (
@@ -663,13 +709,14 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       >
       {/* TEMPLATE 2: Divider-Side Sticky Dock (Sticky Notes move to the right margin column beside the divider!) */}
       {isDividerSticky ? (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-          <div className="md:col-span-7 space-y-5">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 items-start">
+          <div className="sm:col-span-7 space-y-5">
             {renderTextbookCoreBlocks(false)}
             {renderMarkSchemeBlock(false)}
+            {renderWebSourcesBlock()}
           </div>
-          <aside className="md:col-span-5 md:pl-3 md:border-l border-dashed border-slate-300 space-y-3">
-            <div className={`text-[10.5px] font-study-mono font-bold uppercase tracking-wider ${accent.headingText} flex items-center gap-1.5`}>
+          <aside className="sm:col-span-5 sm:pl-3 sm:border-l border-dashed border-slate-300 space-y-3">
+            <div className={`text-[10.5px] font-study-mono font-bold uppercase tracking-wider ${accent.headingText} flex items-center gap-1.5 a4-heading-keep`}>
               <Compass className="w-3.5 h-3.5" />
               Pinned Sticky Notes Dock
             </div>
@@ -681,17 +728,27 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         <div className="space-y-5">
           {renderMarkSchemeBlock(false)}
           {resolvedStickies.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2 border-y border-slate-200">
-              {resolvedStickies.map((sn) => renderStickyCard(sn, true))}
+            <div className="space-y-3 py-2 border-y border-slate-200">
+              {Array.from({ length: Math.ceil(resolvedStickies.length / 2) }, (_, pairIdx) => {
+                const pair = resolvedStickies.slice(pairIdx * 2, pairIdx * 2 + 2);
+                return (
+                  <div key={pairIdx} className="block a4-avoid-break">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {pair.map((sn) => renderStickyCard(sn, true))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
           {renderTextbookCoreBlocks(false)}
+          {renderWebSourcesBlock()}
         </div>
       ) : isCornell ? (
         /* TEMPLATE 4: Cornell Cue & Synthesis Paper (Left Cue+Sticky Column / Right Textbook Synthesis) */
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-          <aside className="md:col-span-4 md:pr-3 md:border-r-2 border-slate-300 space-y-4">
-            <div>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+          <aside className="sm:col-span-4 sm:pr-3 sm:border-r-2 border-slate-300 space-y-4">
+            <div className="block a4-avoid-break">
               <div className={`text-[11px] font-study-mono font-bold uppercase tracking-wider ${accent.headingText}`}>
                 Key Terms &amp; Formula Cue
               </div>
@@ -702,16 +759,17 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
             </div>
 
             <div className="space-y-2">
-              <div className={`text-[11px] font-study-mono font-bold uppercase tracking-wider ${accent.headingText}`}>
+              <div className={`text-[11px] font-study-mono font-bold uppercase tracking-wider ${accent.headingText} a4-heading-keep`}>
                 Pinned Cue Stickies
               </div>
               {resolvedStickies.map((sn) => renderStickyCard(sn, true))}
             </div>
           </aside>
 
-          <div className="md:col-span-8 space-y-5">
+          <div className="sm:col-span-8 space-y-5">
             {renderTextbookCoreBlocks(false)}
             {renderMarkSchemeBlock(false)}
+            {renderWebSourcesBlock()}
           </div>
         </div>
       ) : (
@@ -719,6 +777,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
         <article className="space-y-5">
           {renderTextbookCoreBlocks(true)}
           {renderMarkSchemeBlock(true)}
+          {renderWebSourcesBlock()}
         </article>
       )}
       </NotebookSplitShell>
