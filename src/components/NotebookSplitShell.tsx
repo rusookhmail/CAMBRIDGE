@@ -763,6 +763,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
       <div className="overflow-x-auto pb-2">
         <div
           ref={sheetRef}
+          data-orientation={activeOrientation}
           style={splitCssVars}
           className={`a4-printable-sheet mx-auto bg-white text-slate-900 border border-slate-300 shadow-[0_6px_24px_rgba(15,23,42,0.12)] ${fontClassName} ${
             activeOrientation === 'landscape'
@@ -839,7 +840,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
                 />
 
                 {activeScratchpad.trim() && (
-                  <div className="hidden a4-pdf-scratchpad-mirror px-4 pt-[28px] pb-6 text-[13.5px] leading-[28px] text-slate-900 whitespace-pre-wrap">
+                  <div className="hidden a4-pdf-scratchpad-mirror px-4 pt-[1px] pb-6 text-[13.5px] leading-[28px] text-slate-900 whitespace-pre-wrap">
                     {activeScratchpad}
                   </div>
                 )}

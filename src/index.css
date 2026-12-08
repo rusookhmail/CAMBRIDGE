@@ -277,6 +277,22 @@
     box-sizing: border-box !important;
   }
 
+  .a4-heading-keep,
+  .a4-pane-notes h2,
+  .a4-pane-notes h3,
+  .a4-pane-notes h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .a4-pane-notes p,
+  .a4-pane-notes li {
+    orphans: 3 !important;
+    widows: 3 !important;
+  }
+
   .a4-avoid-break {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
@@ -298,8 +314,29 @@
   min-height: 0 !important;
 }
 
+.a4-printable-sheet[data-pdf-export="true"][data-orientation="portrait"] {
+  width: 820px !important;
+  min-width: 820px !important;
+  max-width: 820px !important;
+}
+
+.a4-printable-sheet[data-pdf-export="true"][data-orientation="landscape"] {
+  width: 1122px !important;
+  min-width: 1122px !important;
+  max-width: 1122px !important;
+}
+
 .a4-printable-sheet[data-pdf-export="true"] .a4-split-container {
   min-height: 0 !important;
+}
+
+.a4-printable-sheet[data-pdf-export="true"] .a4-split-divider {
+  background: transparent !important;
+  width: 4px !important;
+  border-top: none !important;
+  border-bottom: none !important;
+  border-left: 1px solid #94A3B8 !important;
+  border-right: 1px solid #94A3B8 !important;
 }
 
 .a4-printable-sheet[data-pdf-export="true"] .pdf-export-hide {

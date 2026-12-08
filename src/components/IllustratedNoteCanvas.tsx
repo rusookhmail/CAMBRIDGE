@@ -436,39 +436,37 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
 
       {/* Classification Table */}
       {spec.classificationTable?.headers?.length > 0 && (
-        <section className="block space-y-2 a4-avoid-break">
+        <section className="block space-y-2">
           <h4 className={`text-xs font-bold uppercase tracking-wide ${accent.headingText} a4-heading-keep`}>
             Reference Matrix &amp; Classifications
           </h4>
-          <div className="block a4-avoid-break">
-            <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400 a4-avoid-break">
-              <thead>
-                <tr className={`${accent.badgeBg} a4-avoid-break`}>
-                  {spec.classificationTable.headers.map((h, i) => (
-                    <th key={i} className="px-2.5 py-1.5 font-semibold border border-slate-400">
-                      {h}
-                    </th>
+          <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400">
+            <thead>
+              <tr className={`${accent.badgeBg} a4-avoid-break`}>
+                {spec.classificationTable.headers.map((h, i) => (
+                  <th key={i} className="px-2.5 py-1.5 font-semibold border border-slate-400">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {spec.classificationTable.rows.map((row, rIdx) => (
+                <tr key={rIdx} className={`${rIdx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} a4-avoid-break`}>
+                  {row.map((cell, cIdx) => (
+                    <td
+                      key={cIdx}
+                      className={`px-2.5 py-1.5 border border-slate-300 align-top ${
+                        cIdx === 0 ? 'font-study-mono font-semibold text-slate-900' : 'text-slate-800'
+                      }`}
+                    >
+                      {cell}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {spec.classificationTable.rows.map((row, rIdx) => (
-                  <tr key={rIdx} className={`${rIdx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} a4-avoid-break`}>
-                    {row.map((cell, cIdx) => (
-                      <td
-                        key={cIdx}
-                        className={`px-2.5 py-1.5 border border-slate-300 align-top ${
-                          cIdx === 0 ? 'font-study-mono font-semibold text-slate-900' : 'text-slate-800'
-                        }`}
-                      >
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
 
@@ -577,35 +575,37 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
     </div>
   );
 
-  const renderMarkSchemeBlock = (withInlineStickies: boolean) => (
-    <section className="space-y-3 pt-3 border-t-2 border-slate-800">
-      <div className={`text-sm font-bold ${accent.headingText} a4-heading-keep`}>
+  const renderMarkSchemeBlock = (withInlineStickies: boolean, isFirstBlock = false) => (
+    <section className="space-y-3">
+      <div
+        className={`text-sm font-bold ${accent.headingText} a4-heading-keep ${
+          isFirstBlock ? '' : 'pt-3 border-t-2 border-slate-800'
+        }`}
+      >
         {spec.examinerNotesSection.title}
       </div>
 
       {spec.examinerNotesSection.markSchemeTable?.length > 0 && (
-        <div className="block a4-avoid-break">
-          <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400 a4-avoid-break">
-            <thead>
-              <tr className="bg-slate-100 text-slate-900 a4-avoid-break">
-                <th className="px-2.5 py-1.5 font-bold border border-slate-400">Focus</th>
-                <th className="px-2.5 py-1.5 font-bold border border-slate-400">Official Indicative Content</th>
-                <th className="px-2.5 py-1.5 font-bold border border-slate-400 text-right">Marks</th>
+        <table className="w-full text-[11.5px] text-left border-collapse border border-slate-400">
+          <thead>
+            <tr className="bg-slate-100 text-slate-900 a4-avoid-break">
+              <th className="px-2.5 py-1.5 font-bold border border-slate-400">Focus</th>
+              <th className="px-2.5 py-1.5 font-bold border border-slate-400">Official Indicative Content</th>
+              <th className="px-2.5 py-1.5 font-bold border border-slate-400 text-right">Marks</th>
+            </tr>
+          </thead>
+          <tbody>
+            {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
+              <tr key={idx} className="a4-avoid-break">
+                <td className="px-2.5 py-1.5 font-semibold border border-slate-300 align-top">{row.questionFocus}</td>
+                <td className="px-2.5 py-1.5 text-slate-800 border border-slate-300">{row.indicativeContent}</td>
+                <td className="px-2.5 py-1.5 font-study-mono text-right border border-slate-300 align-top tabular-nums">
+                  {row.marks}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {spec.examinerNotesSection.markSchemeTable.map((row, idx) => (
-                <tr key={idx} className="a4-avoid-break">
-                  <td className="px-2.5 py-1.5 font-semibold border border-slate-300 align-top">{row.questionFocus}</td>
-                  <td className="px-2.5 py-1.5 text-slate-800 border border-slate-300">{row.indicativeContent}</td>
-                  <td className="px-2.5 py-1.5 font-study-mono text-right border border-slate-300 align-top tabular-nums">
-                    {row.marks}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
 
       {(spec.examinerNotesSection.strongCandidatesDoWell?.length > 0 ||
@@ -813,7 +813,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       ) : isExamBlueprint ? (
         /* TEMPLATE 3: Mark-Scheme Priority Dossier (Mark Scheme upfront + Horizontal 2-col Sticky Strip) */
         <div className="space-y-5">
-          {renderMarkSchemeBlock(false)}
+          {renderMarkSchemeBlock(false, true)}
           {resolvedStickies.length > 0 && (
             <div className="space-y-3 py-2 border-y border-slate-200">
               {Array.from({ length: Math.ceil(resolvedStickies.length / 2) }, (_, pairIdx) => {
