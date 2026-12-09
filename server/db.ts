@@ -325,6 +325,9 @@ function initDatabase(database: DatabaseSync) {
 
   ensureColumn('notes', 'illustrated_note_json', 'TEXT');
   ensureColumn('documents', 'illustrated_note_json', 'TEXT');
+  ensureColumn('syllabus_topics', 'priority', "TEXT NOT NULL DEFAULT 'High'");
+  ensureColumn('syllabus_topics', 'depth_target', "TEXT NOT NULL DEFAULT '2.5x'");
+  ensureColumn('syllabus_topics', 'priority_reason', "TEXT NOT NULL DEFAULT ''");
 
   const mcqCols = database.prepare('PRAGMA table_info(paper_mcq_cache)').all() as { name: string }[];
   if (!mcqCols.some((c) => c.name === 'paper_ref')) {

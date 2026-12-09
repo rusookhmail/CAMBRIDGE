@@ -442,7 +442,10 @@ export default function App() {
                 <NotesLibraryView
                   subjects={subjects}
                   initialMode={route.mode}
+                  initialFlavor={route.flavor}
                   initialSubjectId={route.subjectId}
+                  initialTopic={route.initialTopic}
+                  initialDepth={route.initialDepth}
                   onOpenSubjectFolder={(subjectId) =>
                     navigateTo({ view: 'subject', subjectId, tab: 'library' })
                   }

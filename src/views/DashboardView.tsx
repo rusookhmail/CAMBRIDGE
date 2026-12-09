@@ -14,7 +14,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
-import { DashboardSummary, Subject } from '../types';
+import { DashboardSummary, DepthTarget, Subject } from '../types';
 import { apiFetch, formatDateShort } from '../utils/api';
 
 export type WorkspaceRoute =
@@ -23,7 +23,14 @@ export type WorkspaceRoute =
   | { view: 'essay'; subjectId?: string; essayId?: string }
   | { view: 'planner' }
   | { view: 'lectures' }
-  | { view: 'notes'; mode?: 'compiler' | 'archive'; subjectId?: string }
+  | {
+      view: 'notes';
+      mode?: 'compiler' | 'archive';
+      flavor?: 'topical' | 'illustrated';
+      subjectId?: string;
+      initialTopic?: string;
+      initialDepth?: DepthTarget;
+    }
   | { view: 'english' }
   | { view: 'iq_games' }
   | { view: 'focus' };

@@ -41,10 +41,16 @@ export interface StudyDocument {
   created_at: string;
 }
 
+export type SyllabusPriority = 'Very high' | 'High' | 'Moderate';
+export type DepthTarget = '2x' | '2.5x' | '3x' | '3.5x';
+
 export interface SyllabusSubtopic {
   code: string;
   title: string;
   objectives: string[];
+  priority?: SyllabusPriority;
+  depth_target?: DepthTarget;
+  priority_reason?: string;
 }
 
 export interface SyllabusTopic {
@@ -54,6 +60,9 @@ export interface SyllabusTopic {
   topic_code: string;
   title: string;
   description: string;
+  priority?: SyllabusPriority;
+  depth_target?: DepthTarget;
+  priority_reason?: string;
   subtopics: SyllabusSubtopic[];
   sort_order: number;
   created_at: string;
@@ -489,6 +498,17 @@ export interface NoteDetailSection {
   numberLabel: string;
   heading: string;
   paragraphs: string[];
+  coursebookDefinition?: string;
+  exampleBox?: {
+    label?: string;
+    text: string;
+    isInternetSource?: boolean;
+  };
+  msTopicalBox?: {
+    label?: string;
+    year?: string;
+    points: string[];
+  };
   verbatimQuotes?: { quote: string; source: string; isInternetSource?: boolean }[];
   bulletPoints: string[];
   keyTerms?: { term: string; exactDefinition: string }[];
@@ -500,6 +520,8 @@ export interface CompiledNoteSpec {
   title: string;
   subjectName: string;
   subjectCode: string;
+  depthTarget?: DepthTarget;
+  topicPriority?: SyllabusPriority;
   coreDefinitionTitle: string;
   coreDefinition: string;
   formulaOrPrinciple: string;

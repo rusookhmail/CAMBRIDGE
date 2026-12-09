@@ -384,6 +384,121 @@ export const TornPaperclipStickyNote: React.FC<TornPaperclipStickyNoteProps> = (
   );
 };
 
+interface CoursebookSpiralCardProps {
+  title?: string;
+  definition: string;
+  formula?: string;
+}
+
+export const CoursebookSpiralCard: React.FC<CoursebookSpiralCardProps> = ({
+  title = 'Coursebook Definition',
+  definition,
+  formula,
+}) => {
+  return (
+    <div className="relative pt-3 a4-avoid-break select-text">
+      {/* Top Spiral Binding Coil Loops SVG */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 260 22"
+        className="w-[82%] mx-auto h-5 block -mb-2.5 relative z-10 pointer-events-none"
+      >
+        {Array.from({ length: 10 }, (_, idx) => {
+          const cx = 18 + idx * 24;
+          return (
+            <g key={idx}>
+              <circle cx={cx} cy="16" r="2.6" fill="#0F172A" />
+              <path
+                d={`M ${cx - 5} 15 C ${cx - 6} 3, ${cx + 6} 3, ${cx + 5} 15`}
+                fill="none"
+                stroke="#0F172A"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Rounded Black-Framed Ruled Coursebook Definition Card */}
+      <div className="relative border-[2.6px] border-slate-950 rounded-xl bg-white px-3.5 pt-3.5 pb-2.5 shadow-[0_2px_6px_rgba(15,23,42,0.06)] notebook-paper-lined-tight">
+        <div className="text-[9.5px] font-study-mono font-bold uppercase tracking-wider text-sky-700 mb-1">
+          {title}
+        </div>
+        <p className="text-[12px] leading-[1.52] text-slate-900 font-medium whitespace-pre-line">
+          {definition}
+        </p>
+        {formula && (
+          <div className="mt-1.5 px-2 py-1 border border-slate-300 bg-slate-50/90 font-study-mono text-[10.5px] font-semibold text-slate-900">
+            {formula}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+interface PaperclipMsTopicalCardProps {
+  label?: string;
+  year?: string;
+  points: string[];
+}
+
+export const PaperclipMsTopicalCard: React.FC<PaperclipMsTopicalCardProps> = ({
+  label = 'MS / Topical Qs',
+  year,
+  points,
+}) => {
+  if (!points || points.length === 0) return null;
+  return (
+    <div className="relative pt-3 a4-avoid-break select-text">
+      {/* Realistic Paperclip SVG clipped onto top-right corner */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 42 74"
+        className="w-6 h-10 absolute top-0 right-3.5 z-20 drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)] pointer-events-none rotate-[18deg]"
+      >
+        <path
+          d="M 14 58 L 14 20 C 14 9 30 9 30 20 L 30 56 C 30 65 18 65 18 56 L 18 24 C 18 18 26 18 26 24 L 26 49"
+          fill="none"
+          stroke="#475569"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 14 58 L 14 20 C 14 9 30 9 30 20 L 30 56 C 30 65 18 65 18 56 L 18 24 C 18 18 26 18 26 24 L 26 49"
+          fill="none"
+          stroke="#E2E8F0"
+          strokeWidth="0.9"
+          strokeLinecap="round"
+          transform="translate(-0.5 -0.4)"
+        />
+      </svg>
+
+      {/* Thick Black Rounded Frame + Ruled Interior */}
+      <div className="border-[4.5px] border-slate-950 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_2px_8px_rgba(15,23,42,0.08)] notebook-paper-lined-tight">
+        <div className="flex items-center justify-between gap-2 pr-6 pb-1 border-b border-slate-300/80 mb-1.5">
+          <span className="text-[10.5px] font-study-mono font-bold uppercase tracking-wide text-sky-700">
+            {label}
+          </span>
+          {year && (
+            <span className="text-[10px] font-study-mono font-semibold text-slate-500">
+              {year}
+            </span>
+          )}
+        </div>
+        <ul className="space-y-1 pl-4 list-disc text-[11.5px] leading-[1.45] text-slate-900">
+          {points.map((pt, idx) => (
+            <li key={idx} className="whitespace-pre-line">
+              {pt}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+};
+
 interface NotebookSplitShellProps {
   paperStyle?: NotebookPaperStyle;
   splitFlipped?: boolean;
@@ -568,7 +683,7 @@ export const NotebookSplitShell: React.FC<NotebookSplitShellProps> = ({
                 }}
                 className="w-20 accent-teal-700 cursor-pointer"
               />
-              {[0, 20, 30, 40, 50].map((presetSheet) => {
+              {[0, 20, 30, 35, 40, 50].map((presetSheet) => {
                 const targetNotesPct = 100 - presetSheet;
                 const isSelected = sheetRatio === presetSheet;
                 return (

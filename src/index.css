@@ -128,6 +128,17 @@
   background-size: 100% 28px;
 }
 
+.notebook-paper-lined-tight {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 21px,
+    rgba(148, 163, 184, 0.34) 21px,
+    rgba(148, 163, 184, 0.34) 22px
+  );
+  background-size: 100% 22px;
+}
+
 .notebook-paper-graph {
   background-image:
     linear-gradient(to right, rgba(148, 163, 184, 0.34) 1px, transparent 1px),

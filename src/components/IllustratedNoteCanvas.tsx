@@ -18,7 +18,9 @@ import {
   NoteStickyItem,
 } from '../types';
 import {
+  CoursebookSpiralCard,
   NotebookSplitShell,
+  PaperclipMsTopicalCard,
   TornPaperclipStickyNote,
   getAccentTheme,
   stickyToneForKind,
@@ -336,67 +338,153 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
   const renderDetailedSections = (sections?: NoteDetailSection[]) => {
     if (!sections || sections.length === 0) return null;
     return (
-      <div className="space-y-5">
-        {sections.map((sec, sIdx) => (
-          <section key={sIdx} className="space-y-2">
-            <h3 className={`text-[15px] font-bold ${accent.headingText} border-b ${accent.borderTint} pb-0.5 a4-heading-keep`}>
-              {sec.numberLabel ? `${sec.numberLabel} ` : ''}
-              {sec.heading}
-            </h3>
+      <div className="space-y-6">
+        {sections.map((sec, sIdx) => {
+          const paras = sec.paragraphs || [];
+          const hasSpiralDef = Boolean(sec.coursebookDefinition?.trim());
+          const hasMsCard = Boolean(sec.msTopicalBox && sec.msTopicalBox.points?.length > 0);
+          const leadPara = paras[0];
+          const wrapPara = paras[1];
+          const remainingParas = paras.slice(2);
+          const msWrapPara =
+            hasMsCard && remainingParas.length > 0
+              ? remainingParas[remainingParas.length - 1]
+              : undefined;
+          const middleParas =
+            hasMsCard && remainingParas.length > 0
+              ? remainingParas.slice(0, remainingParas.length - 1)
+              : remainingParas;
 
-            {sec.paragraphs?.map((para, pIdx) => (
-              <p key={pIdx} className={`${bodyTextClass} whitespace-pre-line`}>
-                {para}
-              </p>
-            ))}
+          return (
+            <section key={sIdx} className="space-y-2.5">
+              <h3 className={`text-[15px] font-bold ${accent.headingText} border-b ${accent.borderTint} pb-0.5 a4-heading-keep`}>
+                {sec.numberLabel ? `${sec.numberLabel} ` : ''}
+                {sec.heading}
+              </h3>
 
-            {sec.keyTerms && sec.keyTerms.length > 0 && (
-              <div className={`block p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1 a4-avoid-break`}>
-                {sec.keyTerms.map((kt, ki) => (
-                  <div key={ki} className="text-[12px] leading-snug">
-                    <span className={`font-bold ${accent.headingText}`}>{kt.term}: </span>
-                    <span className="text-slate-900">{kt.exactDefinition}</span>
+              {/* Lead paragraph before spiral definition */}
+              {leadPara && (
+                <p className={`${bodyTextClass} whitespace-pre-line`}>{leadPara}</p>
+              )}
+
+              {/* Spiral-bound Coursebook Definition floated left alongside continuation prose */}
+              {hasSpiralDef ? (
+                <div className="flow-root">
+                  <div className="w-full sm:float-left sm:w-[48%] sm:mr-4 mb-2.5">
+                    <CoursebookSpiralCard
+                      title="Coursebook Definition"
+                      definition={sec.coursebookDefinition!}
+                    />
                   </div>
-                ))}
-              </div>
-            )}
-
-            {sec.verbatimQuotes?.map((vq, qi) => (
-              <blockquote
-                key={qi}
-                className={`block pl-3 pr-2 py-1.5 border-l-2 ${
-                  vq.isInternetSource ? 'border-sky-600 bg-sky-50/50' : `${accent.ruleBorder} bg-slate-50/80`
-                } text-[12px] leading-relaxed text-slate-800 a4-avoid-break`}
-              >
-                <div className="flex items-start gap-1.5">
-                  <Quote className="w-3 h-3 mt-1 shrink-0 text-slate-400" />
-                  <div>
-                    <span className="italic">“{vq.quote}”</span>
-                    <span className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-study-mono text-slate-500 mt-0.5">
-                      <span>— {vq.source}</span>
-                      {vq.isInternetSource && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-bold uppercase bg-sky-100 text-sky-900 border border-sky-300 rounded-xs">
-                          <Globe className="w-2.5 h-2.5" />
-                          Internet Resource · Not Textbook
-                        </span>
-                      )}
-                    </span>
-                  </div>
+                  {wrapPara && (
+                    <p className={`${bodyTextClass} whitespace-pre-line pt-1`}>{wrapPara}</p>
+                  )}
                 </div>
-              </blockquote>
-            ))}
+              ) : (
+                wrapPara && (
+                  <p className={`${bodyTextClass} whitespace-pre-line`}>{wrapPara}</p>
+                )
+              )}
 
-            {sec.bulletPoints && sec.bulletPoints.length > 0 && (
-              <ul className={`pl-5 list-disc space-y-1 ${bodyTextClass}`}>
-                {sec.bulletPoints.map((bp, bi) => (
-                  <li key={bi} className="whitespace-pre-line a4-avoid-break">
-                    {bp}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
+              {middleParas.map((para, pIdx) => (
+                <p key={pIdx} className={`${bodyTextClass} whitespace-pre-line`}>
+                  {para}
+                </p>
+              ))}
+
+              {/* Full-width Purple-Bordered Example Box */}
+              {sec.exampleBox?.text && (
+                <div className="clear-both border-[1.8px] border-[#7C3AED] bg-purple-50/15 px-3.5 py-2.5 space-y-1 a4-avoid-break">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-study-mono font-bold uppercase tracking-wide text-[#6D28D9]">
+                      {sec.exampleBox.label || 'Example'}
+                    </span>
+                    {sec.exampleBox.isInternetSource && (
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-study-mono font-semibold text-sky-800">
+                        <Globe className="w-2.5 h-2.5" />
+                        Internet Source · Not Textbook
+                      </span>
+                    )}
+                  </div>
+                  <p className={`${bodyTextClass} whitespace-pre-line`}>{sec.exampleBox.text}</p>
+                </div>
+              )}
+
+              {/* Key Terms & Exact Verbatim Quotes */}
+              {sec.keyTerms && sec.keyTerms.length > 0 && (
+                <div className={`block p-2.5 border ${accent.borderTint} ${accent.subtleFill} space-y-1 a4-avoid-break`}>
+                  {sec.keyTerms.map((kt, ki) => (
+                    <div key={ki} className="text-[12px] leading-snug">
+                      <span className={`font-bold ${accent.headingText}`}>{kt.term}: </span>
+                      <span className="text-slate-900">{kt.exactDefinition}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {sec.verbatimQuotes?.map((vq, qi) => (
+                <blockquote
+                  key={qi}
+                  className={`block pl-3 pr-2 py-1.5 border-l-2 ${
+                    vq.isInternetSource ? 'border-sky-600 bg-sky-50/50' : `${accent.ruleBorder} bg-slate-50/80`
+                  } text-[12px] leading-relaxed text-slate-800 a4-avoid-break`}
+                >
+                  <div className="flex items-start gap-1.5">
+                    <Quote className="w-3 h-3 mt-1 shrink-0 text-slate-400" />
+                    <div>
+                      <span className="italic">“{vq.quote}”</span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-study-mono text-slate-500 mt-0.5">
+                        <span>— {vq.source}</span>
+                        {vq.isInternetSource && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-bold uppercase bg-sky-100 text-sky-900 border border-sky-300 rounded-xs">
+                            <Globe className="w-2.5 h-2.5" />
+                            Internet Resource · Not Textbook
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </blockquote>
+              ))}
+
+              {/* Paperclip Ruled MS / Topical Qs Card floated right alongside continuation text/bullets */}
+              {hasMsCard ? (
+                <div className="flow-root clear-both">
+                  <div className="w-full sm:float-right sm:w-[56%] sm:ml-4 mb-2">
+                    <PaperclipMsTopicalCard
+                      label={sec.msTopicalBox!.label || 'MS / Topical Qs'}
+                      year={sec.msTopicalBox!.year}
+                      points={sec.msTopicalBox!.points}
+                    />
+                  </div>
+                  {msWrapPara && (
+                    <p className={`${bodyTextClass} whitespace-pre-line mb-1.5`}>{msWrapPara}</p>
+                  )}
+                  {sec.bulletPoints && sec.bulletPoints.length > 0 && (
+                    <ul className={`pl-5 list-disc space-y-1 ${bodyTextClass}`}>
+                      {sec.bulletPoints.map((bp, bi) => (
+                        <li key={bi} className="whitespace-pre-line a4-avoid-break">
+                          {bp}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                sec.bulletPoints &&
+                sec.bulletPoints.length > 0 && (
+                  <ul className={`pl-5 list-disc space-y-1 ${bodyTextClass}`}>
+                    {sec.bulletPoints.map((bp, bi) => (
+                      <li key={bi} className="whitespace-pre-line a4-avoid-break">
+                        {bp}
+                      </li>
+                    ))}
+                  </ul>
+                )
+              )}
+            </section>
+          );
+        })}
       </div>
     );
   };
@@ -404,17 +492,23 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
   // Shared core analytical blocks (clean white paper document styling — zero web cards)
   const renderTextbookCoreBlocks = (withInlineStickies: boolean) => (
     <div className="space-y-5">
-      {/* 1. Core Syllabus Definition & Formula */}
-      <section className="space-y-1.5">
+      {/* 1. Core Syllabus Definition inside Spiral Coursebook Notepad + Formula */}
+      <section className="space-y-2.5">
         <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
-          1. {spec.coreDefinitionTitle}
+          {spec.coreDefinitionTitle}
         </h3>
-        <p className={bodyTextClass}>{spec.coreDefinition}</p>
-        {spec.formulaOrPrinciple && (
-          <div className={`block px-3 py-1.5 border ${accent.borderTint} ${accent.subtleFill} font-study-mono text-[11.5px] font-semibold ${accent.headingText} a4-avoid-break`}>
-            {spec.formulaOrPrinciple}
+        <div className="flow-root">
+          <div className="w-full sm:float-left sm:w-[50%] sm:mr-4 mb-2">
+            <CoursebookSpiralCard
+              title="Coursebook Definition"
+              definition={spec.coreDefinition}
+              formula={spec.formulaOrPrinciple || undefined}
+            />
           </div>
-        )}
+          {spec.primaryIntro && (
+            <p className={`${bodyTextClass} pt-2 whitespace-pre-line`}>{spec.primaryIntro}</p>
+          )}
+        </div>
         {withInlineStickies && renderAnchoredStickies('definition')}
       </section>
 
@@ -427,7 +521,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       ) : (
         <section className="space-y-2">
           <h3 className={`text-[15px] font-bold ${accent.headingText} a4-heading-keep`}>
-            2. {spec.primarySectionTitle}
+            {spec.primarySectionTitle}
           </h3>
           <p className={bodyTextClass}>{spec.primaryIntro}</p>
           {withInlineStickies && renderAnchoredStickies('primary')}
@@ -737,6 +831,8 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       <div>
         <div className={`text-[10.5px] font-study-mono uppercase tracking-wider ${accent.headingText}`}>
           Cambridge AS Level · {spec.subjectName} ({spec.subjectCode}) · {spec.chapterBadge}
+          {spec.topicPriority ? ` · Priority: ${spec.topicPriority}` : ''}
+          {spec.depthTarget ? ` · Depth ${spec.depthTarget.replace('x', '×')}` : ''}
         </div>
         <h2 className={`text-xl sm:text-2xl font-bold leading-tight mt-0.5 ${accent.headingText}`}>
           {spec.title}
@@ -776,7 +872,7 @@ export const IllustratedNoteCanvas: React.FC<IllustratedNoteCanvasProps> = ({
       <NotebookSplitShell
         paperStyle={spec.paperStyle || 'lined'}
         splitFlipped={Boolean(spec.splitFlipped)}
-        splitRatio={spec.splitRatio ?? 60}
+        splitRatio={spec.splitRatio ?? 65}
         orientation={spec.paperOrientation || 'portrait'}
         allowOrientationToggle={true}
         accentColor={spec.accentColor || 'ink'}

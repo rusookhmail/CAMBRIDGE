@@ -351,16 +351,22 @@ async function ensureDocPagesExtracted(documentId: string, maxPages = 160): Prom
 
 export async function analyzeSyllabusDocument(subjectName: string, subjectCode: string, documentId: string) {
   const ai = getClient();
-  await ensureDocPagesExtracted(documentId, 160);
+  await ensureDocPagesExtracted(documentId, 180);
   const { textPart, pdfInlinePart } = await buildDocumentPart(documentId, 145000);
 
-  const prompt = `You are extracting the exact official Cambridge International AS Level syllabus structure for ${subjectName} (${subjectCode}) directly from the uploaded Cambridge syllabus PDF below.
+  const prompt = `You are extracting the exact official Cambridge International AS Level syllabus structure for ${subjectName} (${subjectCode}) directly from the uploaded Cambridge syllabus PDF below, AND assessing each topic's examination importance & recommended study-note depth compared to a standard coursebook chapter.
 
 STRICT FIDELITY RULES (CRITICAL):
 1. Extract ONLY the topics, subtopics, and learning content that explicitly appear inside THIS uploaded PDF for AS Level.
 2. NEVER invent, guess, infer, expand, or import extra chapters/details from textbooks or external knowledge.
 3. If the document covers both AS Level and A Level (A2), include ONLY the AS Level sections and omit A2-only sections.
-4. Preserve the exact official Cambridge topic numbers/codes, exact topic titles, and faithful subtopic/content wording directly from the syllabus PDF.`;
+4. Preserve the exact official Cambridge topic numbers/codes, exact topic titles, and faithful subtopic/content wording directly from the syllabus PDF.
+5. TOPIC-WISE PRIORITY & COURSEBOOK DEPTH TARGET:
+   For every topic and subtopic, assign:
+   - "priority": "Very high" | "High" | "Moderate" based on how heavily Cambridge AS Level ${subjectCode} Papers (Paper 1 MCQ & Paper 2/3/4 essays) test this topic and how detailed its analysis/diagrams/evaluation are.
+     (Example calibration for Cambridge Economics 9708: Ch 1 Basic Economic Ideas = "Moderate" / "2x"; Ch 2 Price System & Microeconomy = "Very high" / "3.5x"; Ch 3 Govt Micro Intervention = "Very high" / "3x"; Ch 4 The Macroeconomy = "Very high" / "3.5x"; Ch 5 Govt Macro Intervention = "Very high" / "3x"; Ch 6 International Economic Issues = "High" / "2.5x". Apply the same rigorous exam-weighting logic for ${subjectName} (${subjectCode}).)
+   - "depth_target": "3.5x" | "3x" | "2.5x" | "2x" (target length/depth multiplier vs brief coursebook notes).
+   - "priority_reason": concise 1-sentence reason explaining why this topic is weighted that way in past papers and essays.`;
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -374,7 +380,7 @@ STRICT FIDELITY RULES (CRITICAL):
       contents: { parts },
       config: {
         ...thinkingConfigFor(model, 'low'),
-        maxOutputTokens: 8192,
+        maxOutputTokens: 16384,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -384,6 +390,9 @@ STRICT FIDELITY RULES (CRITICAL):
               topic_code: { type: Type.STRING, description: 'Exact official syllabus section/topic number from the PDF, e.g. 1, 1.1, Section A' },
               title: { type: Type.STRING, description: 'Exact topic title written in the uploaded syllabus PDF' },
               description: { type: Type.STRING, description: 'Concise 1-sentence summary strictly reflecting what the syllabus PDF states under this topic' },
+              priority: { type: Type.STRING, enum: ['Very high', 'High', 'Moderate'] },
+              depth_target: { type: Type.STRING, enum: ['3.5x', '3x', '2.5x', '2x'] },
+              priority_reason: { type: Type.STRING },
               subtopics: {
                 type: Type.ARRAY,
                 items: {
@@ -391,16 +400,19 @@ STRICT FIDELITY RULES (CRITICAL):
                   properties: {
                     code: { type: Type.STRING },
                     title: { type: Type.STRING },
+                    priority: { type: Type.STRING, enum: ['Very high', 'High', 'Moderate'] },
+                    depth_target: { type: Type.STRING, enum: ['3.5x', '3x', '2.5x', '2x'] },
+                    priority_reason: { type: Type.STRING },
                     objectives: {
                       type: Type.ARRAY,
                       items: { type: Type.STRING },
                     },
                   },
-                  required: ['code', 'title', 'objectives'],
+                  required: ['code', 'title', 'priority', 'depth_target', 'objectives'],
                 },
               },
             },
-            required: ['topic_code', 'title', 'description', 'subtopics'],
+            required: ['topic_code', 'title', 'description', 'priority', 'depth_target', 'priority_reason', 'subtopics'],
           },
         },
       },
@@ -408,6 +420,180 @@ STRICT FIDELITY RULES (CRITICAL):
   );
 
   return parseGeminiJson(response.text, []);
+}
+
+export async function prioritizeExistingSyllabusTopics(params: {
+  subjectId: string;
+  subjectName: string;
+  subjectCode: string;
+}) {
+  const ai = getClient();
+  const existing = db
+    .prepare('SELECT id, topic_code, title, description, subtopics_json, sort_order FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
+    .all(params.subjectId) as {
+    id: string;
+    topic_code: string;
+    title: string;
+    description: string;
+    subtopics_json: string;
+    sort_order: number;
+  }[];
+
+  if (existing.length === 0) {
+    throw new Error('No syllabus topics extracted yet. Analyse your uploaded syllabus PDF first.');
+  }
+
+  // Pull brief context from uploaded past papers / mark schemes to ground exam frequency
+  const paperPages = db
+    .prepare(
+      `SELECT d.title, d.category, dp.content
+       FROM document_pages dp
+       JOIN documents d ON d.id = dp.document_id
+       WHERE d.subject_id = ? AND d.section = 'past_paper'
+       ORDER BY d.year DESC, dp.page_number ASC
+       LIMIT 36`
+    )
+    .all(params.subjectId) as { title: string; category: string; content: string }[];
+
+  const paperSnippet = paperPages
+    .map((p) => `[${p.category}: ${p.title}] ${p.content.slice(0, 450)}`)
+    .join('\n')
+    .slice(0, 14000);
+
+  const topicsInput = existing.map((t) => {
+    let subs: { code?: string; title: string; objectives?: string[] }[] = [];
+    try {
+      subs = JSON.parse(t.subtopics_json || '[]');
+    } catch {
+      subs = [];
+    }
+    return {
+      id: t.id,
+      topic_code: t.topic_code,
+      title: t.title,
+      description: t.description,
+      subtopics: subs.map((s) => ({ code: s.code || '', title: s.title })),
+    };
+  });
+
+  const prompt = `You are a Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) Principal Examiner strategist.
+Evaluate the student's existing syllabus topics and subtopics below (DO NOT rename, add, or remove any topics) and determine:
+1. Which topics are the MOST IMPORTANT / MOST HEAVILY EXAMINED in Cambridge AS Level ${params.subjectCode} (both Paper 1 MCQs and Paper 2/3/4 structured/essay questions).
+2. What the note depth multiplier compared to a concise coursebook summary should be ("2x", "2.5x", "3x", or "3.5x"):
+   - "Very high" + "3.5x": Massive core chapters with high essay/diagram/calculation weightage (e.g., Price System & Microeconomy, The Macroeconomy).
+   - "Very high" + "3x": Core policy & intervention chapters with heavy Paper 2 evaluation (e.g., Government Micro/Macro Intervention).
+   - "High" + "2.5x": Significant recurring topics & specialized modules (e.g., International Economic Issues).
+   - "Moderate" + "2x": Foundational introductory concepts (e.g., Basic Economic Ideas & Resource Allocation).
+
+Existing Topics JSON:
+${JSON.stringify(topicsInput, null, 2)}
+
+${paperSnippet ? `Uploaded Past Paper / Mark Scheme Sample Context:\n${paperSnippet}\n` : ''}
+
+Return a JSON array with an entry for EVERY topic id listed above, preserving exact topic id and subtopic code/title, assigning "priority", "depth_target", "priority_reason", and subtopic priorities.`;
+
+  const response = await callWithRetry((model) =>
+    ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 16384,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              priority: { type: Type.STRING, enum: ['Very high', 'High', 'Moderate'] },
+              depth_target: { type: Type.STRING, enum: ['3.5x', '3x', '2.5x', '2x'] },
+              priority_reason: { type: Type.STRING },
+              subtopics: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    code: { type: Type.STRING },
+                    title: { type: Type.STRING },
+                    priority: { type: Type.STRING, enum: ['Very high', 'High', 'Moderate'] },
+                    depth_target: { type: Type.STRING, enum: ['3.5x', '3x', '2.5x', '2x'] },
+                    priority_reason: { type: Type.STRING },
+                  },
+                  required: ['title', 'priority', 'depth_target'],
+                },
+              },
+            },
+            required: ['id', 'priority', 'depth_target', 'priority_reason', 'subtopics'],
+          },
+        },
+      },
+    })
+  );
+
+  const rankings = parseGeminiJson<
+    {
+      id: string;
+      priority: 'Very high' | 'High' | 'Moderate';
+      depth_target: '3.5x' | '3x' | '2.5x' | '2x';
+      priority_reason: string;
+      subtopics: {
+        code?: string;
+        title: string;
+        priority: 'Very high' | 'High' | 'Moderate';
+        depth_target: '3.5x' | '3x' | '2.5x' | '2x';
+        priority_reason?: string;
+      }[];
+    }[]
+  >(response.text, []);
+
+  const byId = new Map(rankings.map((r) => [r.id, r]));
+  const updateStmt = db.prepare(
+    'UPDATE syllabus_topics SET priority = ?, depth_target = ?, priority_reason = ?, subtopics_json = ? WHERE id = ?'
+  );
+
+  db.exec('BEGIN');
+  try {
+    for (const row of existing) {
+      const rank = byId.get(row.id);
+      if (!rank) continue;
+      let origSubs: { code: string; title: string; objectives: string[] }[] = [];
+      try {
+        origSubs = JSON.parse(row.subtopics_json || '[]');
+      } catch {
+        origSubs = [];
+      }
+      const mergedSubs = origSubs.map((s, idx) => {
+        const subRank =
+          rank.subtopics?.find(
+            (sr) =>
+              (sr.code && s.code && sr.code.trim() === s.code.trim()) ||
+              sr.title.trim().toLowerCase() === s.title.trim().toLowerCase()
+          ) || rank.subtopics?.[idx];
+        return {
+          ...s,
+          priority: subRank?.priority || rank.priority || 'High',
+          depth_target: subRank?.depth_target || rank.depth_target || '2.5x',
+          priority_reason: subRank?.priority_reason || '',
+        };
+      });
+      updateStmt.run(
+        rank.priority || 'High',
+        rank.depth_target || '2.5x',
+        rank.priority_reason || '',
+        JSON.stringify(mergedSubs),
+        row.id
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return db
+    .prepare('SELECT * FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
+    .all(params.subjectId) as Record<string, unknown>[];
 }
 
 export async function summarizeUploadedDocument(title: string, subjectName: string, documentId: string) {
@@ -2002,6 +2188,75 @@ const DIAGRAM_SCHEMA = {
   required: ['kind', 'title', 'caption'],
 };
 
+const DETAILED_SECTION_ITEM_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    numberLabel: { type: Type.STRING },
+    heading: { type: Type.STRING },
+    paragraphs: { type: Type.ARRAY, items: { type: Type.STRING } },
+    coursebookDefinition: {
+      type: Type.STRING,
+      description: 'Exact Cambridge coursebook/syllabus definition for this sub-concept (rendered in spiral-bound notepad)',
+    },
+    exampleBox: {
+      type: Type.OBJECT,
+      description: 'Concrete textbook or empirical worked example illustrating this section',
+      properties: {
+        label: { type: Type.STRING },
+        text: { type: Type.STRING },
+        isInternetSource: { type: Type.BOOLEAN },
+      },
+      required: ['text'],
+    },
+    msTopicalBox: {
+      type: Type.OBJECT,
+      description: 'Section-specific Mark Scheme & Topical Question triggers for self-testing',
+      properties: {
+        label: { type: Type.STRING },
+        year: { type: Type.STRING },
+        points: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+      required: ['points'],
+    },
+    verbatimQuotes: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          quote: { type: Type.STRING },
+          source: { type: Type.STRING },
+          isInternetSource: { type: Type.BOOLEAN },
+        },
+        required: ['quote', 'source'],
+      },
+    },
+    bulletPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+    keyTerms: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          term: { type: Type.STRING },
+          exactDefinition: { type: Type.STRING },
+        },
+        required: ['term', 'exactDefinition'],
+      },
+    },
+  },
+  required: ['numberLabel', 'heading', 'paragraphs', 'bulletPoints'],
+};
+
+const DETAILED_SECTIONS_BATCH_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    sections: {
+      type: Type.ARRAY,
+      items: DETAILED_SECTION_ITEM_SCHEMA,
+    },
+  },
+  required: ['sections'],
+};
+
 const COMPILED_NOTE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -2010,6 +2265,8 @@ const COMPILED_NOTE_SCHEMA = {
     title: { type: Type.STRING },
     subjectName: { type: Type.STRING },
     subjectCode: { type: Type.STRING },
+    depthTarget: { type: Type.STRING, enum: ['2x', '2.5x', '3x', '3.5x'] },
+    topicPriority: { type: Type.STRING, enum: ['Very high', 'High', 'Moderate'] },
     coreDefinitionTitle: { type: Type.STRING },
     coreDefinition: { type: Type.STRING },
     formulaOrPrinciple: { type: Type.STRING },
@@ -2017,39 +2274,7 @@ const COMPILED_NOTE_SCHEMA = {
     primaryIntro: { type: Type.STRING },
     detailedSections: {
       type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          numberLabel: { type: Type.STRING },
-          heading: { type: Type.STRING },
-          paragraphs: { type: Type.ARRAY, items: { type: Type.STRING } },
-          verbatimQuotes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                quote: { type: Type.STRING },
-                source: { type: Type.STRING },
-                isInternetSource: { type: Type.BOOLEAN },
-              },
-              required: ['quote', 'source'],
-            },
-          },
-          bulletPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
-          keyTerms: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                term: { type: Type.STRING },
-                exactDefinition: { type: Type.STRING },
-              },
-              required: ['term', 'exactDefinition'],
-            },
-          },
-        },
-        required: ['numberLabel', 'heading', 'paragraphs', 'bulletPoints'],
-      },
+      items: DETAILED_SECTION_ITEM_SCHEMA,
     },
     classificationTable: {
       type: Type.OBJECT,
@@ -2316,6 +2541,125 @@ CRITICAL SOURCE RULE:
   }
 }
 
+function getChapterAwareDocText(documentId: string, topicPrompt: string, maxChars = 45000): string {
+  const pages = db
+    .prepare('SELECT page_number, content FROM document_pages WHERE document_id = ? ORDER BY page_number ASC')
+    .all(documentId) as { page_number: number; content: string }[];
+  if (pages.length === 0) return '';
+
+  const fullLength = pages.reduce((acc, p) => acc + p.content.length + 16, 0);
+  if (fullLength <= maxChars) {
+    return pages.map((p) => `[Page ${p.page_number}]\n${p.content}`).join('\n\n');
+  }
+
+  const keywords = topicPrompt
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(
+      (w) =>
+        w.length >= 3 &&
+        !['with', 'from', 'that', 'this', 'level', 'paper', 'notes', 'chapter', 'topic', 'and', 'the', 'for'].includes(
+          w
+        )
+    );
+
+  const rawScores = pages.map((p) => {
+    const lower = p.content.toLowerCase();
+    let score = 0;
+    for (const kw of keywords) {
+      const matches = lower.split(kw).length - 1;
+      if (matches > 0) score += Math.min(20, matches * 5);
+    }
+    return { ...p, score };
+  });
+
+  // Find peak pages and expand ±3 contiguous neighbor pages so full textbook chapters stay intact
+  const sortedByScore = [...rawScores].sort((a, b) => b.score - a.score || a.page_number - b.page_number);
+  const selected = new Set<number>();
+  let usedChars = 0;
+  const byPage = new Map(rawScores.map((p) => [p.page_number, p]));
+
+  const tryAddPage = (pageNum: number) => {
+    if (selected.has(pageNum)) return true;
+    const pageObj = byPage.get(pageNum);
+    if (!pageObj) return false;
+    const chunkLen = pageObj.content.length + 20;
+    if (usedChars + chunkLen > maxChars) return false;
+    selected.add(pageNum);
+    usedChars += chunkLen;
+    return true;
+  };
+
+  for (const peak of sortedByScore) {
+    if (peak.score <= 0 && selected.size > 0) break;
+    tryAddPage(peak.page_number);
+    for (let offset = 1; offset <= 3; offset++) {
+      tryAddPage(peak.page_number + offset);
+      tryAddPage(peak.page_number - offset);
+    }
+    if (usedChars >= maxChars * 0.94) break;
+  }
+
+  if (selected.size === 0) {
+    return getMultiYearTopicalDocText(documentId, topicPrompt, maxChars);
+  }
+
+  return pages
+    .filter((p) => selected.has(p.page_number))
+    .map((p) => `[Page ${p.page_number}]\n${p.content}`)
+    .join('\n\n');
+}
+
+function inferPriorityAndDepth(
+  topicPrompt: string,
+  syllabusTopics: {
+    topic_code: string;
+    title: string;
+    description: string;
+    priority?: string;
+    depth_target?: string;
+  }[]
+): { depthTarget: '2x' | '2.5x' | '3x' | '3.5x'; topicPriority: 'Very high' | 'High' | 'Moderate' } {
+  const qWords = topicPrompt
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4);
+
+  let bestScore = 0;
+  let matched: (typeof syllabusTopics)[number] | undefined;
+  for (const t of syllabusTopics) {
+    const hay = `${t.topic_code} ${t.title} ${t.description}`.toLowerCase();
+    let score = 0;
+    for (const w of qWords) {
+      if (hay.includes(w)) score += 3;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      matched = t;
+    }
+  }
+
+  if (matched && bestScore >= 3) {
+    const dt = matched.depth_target;
+    const pr = matched.priority;
+    const validDt = dt === '2x' || dt === '2.5x' || dt === '3x' || dt === '3.5x' ? dt : '2.5x';
+    const validPr = pr === 'Very high' || pr === 'High' || pr === 'Moderate' ? pr : 'High';
+    return { depthTarget: validDt, topicPriority: validPr };
+  }
+
+  const lower = topicPrompt.toLowerCase();
+  if (/(price system|elasticity|ped|pes|yed|demand|supply|market equilibrium|macroeconom|inflation|aggregate demand|aggregate supply|unemployment|national income)/.test(lower)) {
+    return { depthTarget: '3.5x', topicPriority: 'Very high' };
+  }
+  if (/(intervention|subsid|taxation|maximum price|minimum price|monetary|fiscal|supply.side|market failure|externality|public good|revelation|hadith|caliph|fallacy|necessary|sufficient)/.test(lower)) {
+    return { depthTarget: '3x', topicPriority: 'Very high' };
+  }
+  if (/(basic economic|scarcity|opportunity cost|ppc|production possibility)/.test(lower)) {
+    return { depthTarget: '2x', topicPriority: 'Moderate' };
+  }
+  return { depthTarget: '2.5x', topicPriority: 'High' };
+}
+
 export async function compileIllustratedNote(params: {
   subjectId: string;
   subjectName: string;
@@ -2324,12 +2668,36 @@ export async function compileIllustratedNote(params: {
   templateId: 'textbook_spread' | 'concept_atlas' | 'exam_blueprint' | 'cornell_dossier';
   documentIds: string[];
   useWebSearch?: boolean;
+  depthTarget?: '2x' | '2.5x' | '3x' | '3.5x';
+  topicPriority?: 'Very high' | 'High' | 'Moderate';
 }) {
   const ai = getClient();
 
   const syllabusTopics = db
-    .prepare('SELECT topic_code, title, description FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
-    .all(params.subjectId) as { topic_code: string; title: string; description: string }[];
+    .prepare(
+      'SELECT topic_code, title, description, priority, depth_target, priority_reason FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC'
+    )
+    .all(params.subjectId) as {
+    topic_code: string;
+    title: string;
+    description: string;
+    priority?: string;
+    depth_target?: string;
+    priority_reason?: string;
+  }[];
+
+  const inferred = inferPriorityAndDepth(params.topicPrompt, syllabusTopics);
+  const depthTarget = params.depthTarget || inferred.depthTarget;
+  const topicPriority = params.topicPriority || inferred.topicPriority;
+
+  const depthPlan =
+    depthTarget === '3.5x'
+      ? { stage1Sections: '7 to 8', stage2Sections: '7 to 8', targetLabel: '3.5× Coursebook Depth (~12–16 A4 pages, 14–16 ultra-detailed sections)' }
+      : depthTarget === '3x'
+      ? { stage1Sections: '6 to 7', stage2Sections: '6 to 7', targetLabel: '3× Coursebook Depth (~9–12 A4 pages, 12–14 comprehensive sections)' }
+      : depthTarget === '2.5x'
+      ? { stage1Sections: '6', stage2Sections: '4 to 6', targetLabel: '2.5× Coursebook Depth (~7–9 A4 pages, 10–12 thorough sections)' }
+      : { stage1Sections: '7 to 9', stage2Sections: '', targetLabel: '2× Coursebook Depth (~5–7 A4 pages, 7–9 comprehensive sections)' };
 
   // Combine explicitly selected documents with automatic syllabus, textbooks, past papers/mark schemes/examiner reports, and Extra resources
   const chosenIds = [...params.documentIds.filter(Boolean)];
@@ -2372,14 +2740,18 @@ export async function compileIllustratedNote(params: {
       | { id: string; title: string; section: string; category: string; year: string | null; session: string | null }
       | undefined;
     if (!doc) continue;
-    await ensureDocPagesExtracted(doc.id, 150);
-    const text = getMultiYearTopicalDocText(doc.id, params.topicPrompt, 18000) || getDocumentText(doc.id, 18000);
+    await ensureDocPagesExtracted(doc.id, 550);
+    const charBudget = doc.section === 'library' || doc.section === 'extra' ? 45000 : 28000;
+    const text =
+      doc.section === 'past_paper'
+        ? getMultiYearTopicalDocText(doc.id, params.topicPrompt, charBudget)
+        : getChapterAwareDocText(doc.id, params.topicPrompt, charBudget) || getDocumentText(doc.id, charBudget);
     if (text.length >= 150) {
       docContexts.push(
         `[Source Document: "${doc.title}" | Section: ${doc.section} | Category: ${doc.category}${doc.year ? ` | ${doc.year} ${doc.session || ''}` : ''}]\n${text}`
       );
     } else {
-      const built = await buildDocumentPart(doc.id, 14000);
+      const built = await buildDocumentPart(doc.id, 18000);
       docContexts.push(built.textPart);
       if (built.pdfInlinePart) pdfParts.push(built.pdfInlinePart);
     }
@@ -2387,45 +2759,56 @@ export async function compileIllustratedNote(params: {
 
   const webResearch = await webResearchPromise;
 
-  const prompt = `You are assembling an exhaustive, textbook-exact Cambridge International AS Level revision study sheet for ${params.subjectName} (${params.subjectCode}) onto an A4 printable document.
+  const prompt = `You are assembling an EXHAUSTIVE, coursebook-scaled Cambridge International AS Level revision study compendium for ${params.subjectName} (${params.subjectCode}) onto A4 printable paper.
 
-Topic / Request:
+Topic / Chapter Request:
 "${params.topicPrompt}"
+
+Exam Importance & Required Coursebook Depth Multiplier:
+- Topic Priority: "${topicPriority}"
+- Required Depth Multiplier: "${depthTarget}" -> ${depthPlan.targetLabel}
+(You MUST set depthTarget="${depthTarget}" and topicPriority="${topicPriority}" in the JSON output.)
 
 Requested Template ID: "${params.templateId}" (must be set verbatim as templateId in output).
 
-${syllabusTopics.length > 0 ? `Official Syllabus Context:\n${syllabusTopics.map((t) => `- ${t.topic_code} ${t.title}: ${t.description}`).join('\n')}\n` : ''}
+${
+  syllabusTopics.length > 0
+    ? `Official Syllabus Context:\n${syllabusTopics
+        .map(
+          (t) =>
+            `- ${t.topic_code} ${t.title} [${t.priority || 'High'} · ${t.depth_target || '2.5x'}]: ${t.description}`
+        )
+        .join('\n')}\n`
+    : ''
+}
 ${docContexts.length > 0 ? `Student's Uploaded Cambridge Textbooks, Syllabus, Marking Schemes, Examiner Reports & Additional Resources (e.g., The Economist):\n${docContexts.join('\n\n')}\n` : ''}
-${webResearch.explanatoryText ? `Supplementary Web Search Explanatory Material (for intuition, worked examples, real-world evidence & evaluation clarity ONLY — DO NOT override textbook/syllabus definitions):\n${webResearch.explanatoryText.slice(0, 12000)}\n` : ''}
+${webResearch.explanatoryText ? `Supplementary Web Search Explanatory Material (for intuition, worked examples, real-world evidence & evaluation clarity ONLY — DO NOT override textbook/syllabus definitions):\n${webResearch.explanatoryText.slice(0, 14000)}\n` : ''}
 
-CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
-1. DO NOT simplify, dumb down, or summarize away technical detail. Preserve full Cambridge AS Level depth, exact definitions, chains of economic/philosophical/logical reasoning, mathematical formulas, assumptions, edge cases, and caveats so the student misses NOTHING!
-2. DIRECTLY QUOTE THE TEXTBOOK & ADDITIONAL RESOURCES: Combine the uploaded Cambridge textbook(s), syllabus, official mark schemes, examiner reports, and extra resources (like The Economist) topic-wise into a rich, structured cocktail.
-3. "detailedSections" (REQUIRED — produce 5 to 8 thorough, numbered academic sections e.g. "1.", "2.", "3.", ...):
-   - Every section must contain multiple detailed prose paragraphs preserving all nuance from the textbook & extra articles.
+CRITICAL ANTI-SIMPLIFICATION & COURSEBOOK DEPTH RULES:
+1. NEVER compress a major chapter into brief 2–3 page notes! Write with full Cambridge Coursebook depth: multi-paragraph explanations, step-by-step mathematical derivations/worked numerical examples, explicit ceteris paribus assumptions, short-run vs long-run distinctions, diagram mechanics, exceptions, and full evaluation chains.
+2. DIRECTLY QUOTE THE TEXTBOOK & ADDITIONAL RESOURCES: Combine the uploaded Cambridge textbook(s), syllabus, official mark schemes, examiner reports, and extra resources (like The Economist) topic-wise into a rich, verbatim cocktail.
+3. "detailedSections" (STAGE 1 — produce ${depthPlan.stage1Sections} deeply comprehensive, numbered academic sections starting at "1.", "2.", "3.", ...):
+   - Every section MUST contain 3 to 5 substantial, analytical paragraphs (no thin one-line summaries!), preserving every concept, caveat, and mechanism from the textbook.
+   - Include "coursebookDefinition" (concise exact Cambridge textbook/syllabus definition for that section's core concept, rendered in a spiral-bound Coursebook Definition notepad!).
+   - Include "exampleBox" (concrete real-world or worked numerical illustration for that section, rendered in a distinct purple frame — set "isInternetSource": true if sourced from web rather than uploaded textbook).
+   - Include "msTopicalBox" (2–4 crisp Cambridge Mark Scheme / Topical Past Paper points & year reference for that section, rendered in a paperclip MS/Topical Qs card!).
    - Include "verbatimQuotes" with exact verbatim passages/definitions copied directly from the uploaded Textbook, Syllabus, Mark Scheme, or Economist/extra articles (with clear "source" label!).
-   - Include "keyTerms" with exact textbook/syllabus definitions (word-for-word where present in sources).
-   - Include thorough "bulletPoints" detailing steps, conditions, mathematical links, and exceptions.
-4. Also complete every structured block:
+   - Include "keyTerms" with exact textbook/syllabus definitions and thorough "bulletPoints" detailing steps, conditions, mathematical links, and exceptions.
+4. Also complete every structured block exhaustively:
    - Core Syllabus Definition & Formula/Principle (exact textbook/syllabus wording).
-   - Classification Table (3 crisp columns × 4–5 detailed rows).
+   - Classification Table (3–4 crisp columns × 5–6 detailed rows).
    - Slope / Nuance Callout with a declarative SVG diagram spec ("kind" must be one of: "demand_elasticity", "tr_curve", "comparison_bars", "cycle_flow", "balance_scale", "concept_tree").
    - Analytical Mechanism / 3-Column Comparison ("trend": "up" | "flat" | "down") + optional diagram.
-   - Determinants / Core Factors (4 detailed items with contrastPair).
+   - Determinants / Core Factors (5–6 detailed items with contrastPair).
    - Real-World Case Study / Economist Essay Evidence with exact empirical numbers ("keyFigures") + impactBullets.
    - Scholar's Lens (authentic foundational theorist/principle).
-   - Official Cambridge Mark Scheme & Principal Examiner Notes (exact mark-scheme wording + 3 strong candidate practices + 3 examiner-report pitfalls).
-5. Pinned Sticky Notes ("stickyNotes" — 4 to 6 sticky notes attached across anchorSections "definition", "primary", "mechanism", "determinants", "case_study", "examiner"):
-   - At least one verbatim "topical_question" or "specimen_question" (with year e.g. "2026" or "Specimen").
-   - At least one "examiner_report" sticky note quoting critical warnings from Cambridge Examiner Reports.
-   - At least one "economist_insight" sticky note with relatable, memorable real-world details from "The Economist" (naming specific countries, everyday consumer goods, firms, policies, and real statistics) that help write strong 8/12/20-mark essays. If those Economist details come from Web Search rather than an uploaded PDF, set "isInternetSource": true and label sourceLabel clearly (e.g. "The Economist (Web) · Not Textbook").
-   - At least one "mark_scheme" sticky note quoting exact mark-scheme indicative wording.
-   - If Web Search is used, also add at least one "internet_resource" (with "isInternetSource": true) sticky note for quick intuitive clarity!
+   - Official Cambridge Mark Scheme & Principal Examiner Notes (4–6 rows in markSchemeTable + 4 strong candidate practices + 4 examiner-report pitfalls).
+5. Pinned Sticky Notes ("stickyNotes" — 5 to 6 sticky notes attached across anchorSections "definition", "primary", "mechanism", "determinants", "case_study", "examiner"):
+   - Include verbatim "topical_question", "specimen_question", "examiner_report", "economist_insight" (specific countries, everyday goods, firms, policies & figures for 8/12/20-mark essays), and "mark_scheme".
+   - If Web Search is used, add at least one "internet_resource" sticky note ("isInternetSource": true).
 6. STRICT SOURCE HIERARCHY & TRANSPARENT INTERNET MARKING (CRITICAL):
-   - Main definitions ("coreDefinition", "formulaOrPrinciple", "keyTerms"), core syllabus concepts, and formal classifications MUST come strictly from the uploaded Cambridge Textbook and Official Syllabus.
-   - NEVER present internet-sourced explanations or examples as if they are from the Cambridge textbook!
-   - Put web-researched intuitive walkthroughs and relatable real-world / "The Economist" web examples into "internetSupplement" (setting disclaimer to "Internet explanatory material & relatable real-world examples — NOT Cambridge Textbook or Syllabus based."). If Web Search was NOT used, you may still populate "internetSupplement.realWorldExamples" with relatable "The Economist" case details marked as "The Economist / Real-World Essay Context · Not Textbook" or leave explanatoryWalkthroughs concise.
-   - Set "isInternetSource": true on "realWorldCaseStudy", any "verbatimQuotes", or any "stickyNotes" whenever their content came from internet research rather than an uploaded PDF in the student's workspace.`;
+   - Main definitions ("coreDefinition", "formulaOrPrinciple", "coursebookDefinition", "keyTerms"), core syllabus concepts, and formal classifications MUST come strictly from the uploaded Cambridge Textbook and Official Syllabus.
+   - NEVER present internet-sourced explanations or examples as if they are from the Cambridge textbook! Clearly mark web-sourced items with "isInternetSource": true and populate "internetSupplement".`;
 
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -2437,6 +2820,8 @@ CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
       model,
       contents: { parts: contents },
       config: {
+        ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 32768,
         responseMimeType: 'application/json',
         responseSchema: COMPILED_NOTE_SCHEMA,
       },
@@ -2444,6 +2829,64 @@ CRITICAL ANTI-SIMPLIFICATION & VERBATIM COCKTAIL RULES:
   );
 
   const compiled = parseGeminiJson(response.text, {} as Record<string, unknown>);
+  compiled.depthTarget = depthTarget;
+  compiled.topicPriority = topicPriority;
+  if (compiled.splitRatio === undefined) {
+    compiled.splitRatio = 65; // Default 65% Notes / 35% Margin Sheet
+  }
+
+  // STAGE 2 DEEP COURSEBOOK EXPANSION for High / Very high topics (2.5x, 3x, 3.5x)
+  const existingSections = Array.isArray(compiled.detailedSections)
+    ? (compiled.detailedSections as { numberLabel?: string; heading?: string }[])
+    : [];
+  if (depthTarget !== '2x' && depthPlan.stage2Sections) {
+    try {
+      const coveredHeadings = existingSections.map((s) => `${s.numberLabel || ''} ${s.heading || ''}`.trim());
+      const startNum = existingSections.length + 1;
+      const stage2Prompt = `You are continuing an exhaustive Cambridge International AS Level ${params.subjectName} (${params.subjectCode}) coursebook compendium on:
+"${params.topicPrompt}"
+Priority: "${topicPriority}" | Target Depth: "${depthTarget}" (${depthPlan.targetLabel}).
+
+Sections ALREADY written in Part 1 (DO NOT repeat these headings — expand into the NEXT set of subtopics, derivations, worked numericals, diagrams, edge cases, policy applications, and evaluative extensions):
+${coveredHeadings.map((h) => `- ${h}`).join('\n')}
+
+${docContexts.length > 0 ? `Primary Cambridge Source Texts (use verbatim quotes & deep textbook detail):\n${docContexts.join('\n\n').slice(0, 65000)}\n` : ''}
+${webResearch.explanatoryText ? `Supplementary Web / Economist Insights (mark isInternetSource: true when used):\n${webResearch.explanatoryText.slice(0, 8000)}\n` : ''}
+
+Write ${depthPlan.stage2Sections} ADDITIONAL ultra-detailed continuation sections numbered sequentially starting from "${startNum}.", "${startNum + 1}.", ...
+For EVERY continuation section:
+- Include 3 to 5 rich academic paragraphs covering textbook mechanisms, mathematical calculations/worked examples, exceptions, time-period analysis (short-run vs long-run), and evaluation chains.
+- Populate "coursebookDefinition" where a key concept/rule is introduced.
+- Populate "exampleBox" with a concrete coursebook or Economist worked illustration (set isInternetSource: true if from web).
+- Populate "msTopicalBox" with 2–3 exact Mark Scheme / Past Paper question triggers & years.
+- Populate "verbatimQuotes" and detailed "bulletPoints".`;
+
+      const stage2Response = await callWithRetry((model) =>
+        ai.models.generateContent({
+          model,
+          contents: stage2Prompt,
+          config: {
+            ...thinkingConfigFor(model, 'low'),
+            maxOutputTokens: 32768,
+            responseMimeType: 'application/json',
+            responseSchema: DETAILED_SECTIONS_BATCH_SCHEMA,
+          },
+        })
+      );
+
+      const stage2Parsed = parseGeminiJson(stage2Response.text, { sections: [] as Record<string, unknown>[] });
+      if (Array.isArray(stage2Parsed.sections) && stage2Parsed.sections.length > 0) {
+        const merged = [...existingSections, ...stage2Parsed.sections].map((sec, idx) => ({
+          ...sec,
+          numberLabel: `${idx + 1}.`,
+        }));
+        compiled.detailedSections = merged;
+      }
+    } catch (err) {
+      console.warn('Stage 2 deep expansion skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
   if (webResearch.webSources.length > 0) {
     compiled.webSources = webResearch.webSources;
   }
@@ -2468,17 +2911,17 @@ export async function editCompiledIllustratedNote(params: {
   const prompt = `You are editing a student's compiled Cambridge International AS Level Concept Notes A4 sheet and/or switching its visual template based on their exact request.
 
 Current Compiled Note JSON (contains full textbook notes, detailedSections, stickyNotes, and templateId):
-${JSON.stringify(params.currentNote, null, 2).slice(0, 32000)}
+${JSON.stringify(params.currentNote, null, 2).slice(0, 90000)}
 
 Student's Edit Instruction:
 "${params.instruction}"
 ${webResearch.explanatoryText ? `\nSupplementary Web Search Explanatory Material (for intuition, relatable The Economist examples & evaluative clarity ONLY — MUST be clearly marked as internet/non-textbook):\n${webResearch.explanatoryText.slice(0, 9000)}\n` : ''}
 Rules:
-- Apply ONLY what the student asked to change (never oversimplify or strip away textbook detail, verbatimQuotes, or stickyNotes).
+- Apply ONLY what the student asked to change (never oversimplify, truncate, or strip away detailedSections, coursebookDefinition, exampleBox, msTopicalBox, verbatimQuotes, or stickyNotes).
 - Keep all main definitions and core concepts strictly faithful to the uploaded Cambridge textbook & syllabus.
 - Any explanation, quote, sticky note, or relatable "The Economist" example added from the internet MUST be explicitly marked with "isInternetSource": true (or placed inside "internetSupplement") so the student sees it is NOT textbook-based.
 - Valid templateId values: "textbook_spread", "concept_atlas", "exam_blueprint", "cornell_dossier".
-- Preserve all untouched sections, internetSupplement, and stickyNotes accurately.
+- Preserve all untouched sections, depthTarget, topicPriority, internetSupplement, and stickyNotes accurately.
 - Return a brief conversational confirmation in "assistantReply" alongside the complete updated "updatedNote" object.`;
 
   const response = await callWithRetry((model) =>
@@ -2486,6 +2929,8 @@ Rules:
       model,
       contents: prompt,
       config: {
+        ...thinkingConfigFor(model, 'low'),
+        maxOutputTokens: 32768,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -2517,6 +2962,8 @@ Rules:
       'stickyColor',
       'marginScratchpad',
       'webSources',
+      'depthTarget',
+      'topicPriority',
     ];
     for (const k of layoutKeys) {
       if (params.currentNote[k] !== undefined && parsed.updatedNote[k] === undefined) {

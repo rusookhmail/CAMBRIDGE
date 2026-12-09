@@ -5,6 +5,7 @@ import {
   Columns,
   Edit3,
   FileText,
+  Flame,
   FolderOpen,
   Globe,
   LayoutTemplate,
@@ -21,6 +22,7 @@ import {
 import {
   CompiledNoteSpec,
   CompiledTopicalPack,
+  DepthTarget,
   IllustratedTemplateId,
   NoteCategory,
   NoteDetailSection,
@@ -29,6 +31,8 @@ import {
   StudyDocument,
   StudyNote,
   Subject,
+  SyllabusPriority,
+  SyllabusTopic,
   TopicalQuestionItem,
   TopicalTemplateId,
 } from '../types';
@@ -40,7 +44,10 @@ import { TOPICAL_TEMPLATES, TopicalPackCanvas } from '../components/TopicalPackC
 interface NotesLibraryViewProps {
   subjects: Subject[];
   initialMode?: 'compiler' | 'archive';
+  initialFlavor?: 'topical' | 'illustrated';
   initialSubjectId?: string;
+  initialTopic?: string;
+  initialDepth?: DepthTarget;
   onOpenSubjectFolder?: (subjectId: string) => void;
   onDataChanged: () => void;
 }
@@ -77,7 +84,10 @@ const SUBJECT_TOPIC_SUGGESTIONS: Record<string, string[]> = {
 export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   subjects,
   initialMode = 'compiler',
+  initialFlavor,
   initialSubjectId,
+  initialTopic,
+  initialDepth,
   onOpenSubjectFolder,
   onDataChanged,
 }) => {
@@ -101,13 +111,22 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   const [creatingNew, setCreatingNew] = useState(false);
 
   // AI Compiler mode: Topical Q&A Pack (2026-2020) vs Illustrated Concept Spread
-  const [compilerFlavor, setCompilerFlavor] = useState<'topical' | 'illustrated'>('topical');
+  const [compilerFlavor, setCompilerFlavor] = useState<'topical' | 'illustrated'>(initialFlavor || 'topical');
   const [compileSubjectId, setCompileSubjectId] = useState<string>(
     initialSubjectId || subjects[0]?.id || 'economics'
   );
   const [subjectDocs, setSubjectDocs] = useState<StudyDocument[]>([]);
+  const [syllabusTopics, setSyllabusTopics] = useState<SyllabusTopic[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
-  const [topicPrompt, setTopicPrompt] = useState('');
+  const [topicPrompt, setTopicPrompt] = useState(initialTopic || '');
+  const [depthTarget, setDepthTarget] = useState<DepthTarget>(initialDepth || '3x');
+  const [topicPriority, setTopicPriority] = useState<SyllabusPriority>(
+    initialDepth === '3.5x' || initialDepth === '3x'
+      ? 'Very high'
+      : initialDepth === '2x'
+      ? 'Moderate'
+      : 'High'
+  );
   const [templateId, setTemplateId] = useState<IllustratedTemplateId>('textbook_spread');
   const [topicalTemplateId, setTopicalTemplateId] = useState<TopicalTemplateId>('prism_studio');
   const [compiledSpec, setCompiledSpec] = useState<CompiledNoteSpec | null>(null);
@@ -167,6 +186,27 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
   }, [initialMode]);
 
   useEffect(() => {
+    if (initialFlavor) setCompilerFlavor(initialFlavor);
+  }, [initialFlavor]);
+
+  useEffect(() => {
+    if (initialTopic) setTopicPrompt(initialTopic);
+  }, [initialTopic]);
+
+  useEffect(() => {
+    if (initialDepth) {
+      setDepthTarget(initialDepth);
+      setTopicPriority(
+        initialDepth === '3.5x' || initialDepth === '3x'
+          ? 'Very high'
+          : initialDepth === '2x'
+          ? 'Moderate'
+          : 'High'
+      );
+    }
+  }, [initialDepth]);
+
+  useEffect(() => {
     if (initialSubjectId) {
       setCompileSubjectId(initialSubjectId);
       setSaveSubjectId(initialSubjectId);
@@ -176,7 +216,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     }
   }, [initialSubjectId, subjects, compileSubjectId]);
 
-  // Load documents for selected compile subject
+  // Load documents and prioritized syllabus topics for selected compile subject
   useEffect(() => {
     if (!compileSubjectId) return;
     apiFetch<StudyDocument[]>(`/api/subjects/${compileSubjectId}/documents`)
@@ -185,6 +225,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
         setSelectedDocIds([]);
       })
       .catch(() => setSubjectDocs([]));
+    apiFetch<SyllabusTopic[]>(`/api/subjects/${compileSubjectId}/syllabus`)
+      .then((topics) => setSyllabusTopics(topics))
+      .catch(() => setSyllabusTopics([]));
   }, [compileSubjectId]);
 
   const loadNotes = useCallback(async () => {
@@ -228,10 +271,18 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
 
   const activeCompiledPayload = compilerFlavor === 'topical' ? compiledTopicalPack : compiledSpec;
 
-  const handleCompile = async (overrideTopic?: string) => {
+  const handleCompile = async (
+    overrideTopic?: string,
+    overrideDepth?: DepthTarget,
+    overridePriority?: SyllabusPriority
+  ) => {
     const promptToUse = (overrideTopic ?? topicPrompt).trim();
     if (!promptToUse || compiling) return;
     if (overrideTopic) setTopicPrompt(overrideTopic);
+    const chosenDepth = overrideDepth || depthTarget;
+    const chosenPriority = overridePriority || topicPriority;
+    if (overrideDepth) setDepthTarget(overrideDepth);
+    if (overridePriority) setTopicPriority(overridePriority);
 
     setCompiling(true);
     setCompilerError('');
@@ -268,6 +319,8 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             templateId,
             documentIds: selectedDocIds,
             useWebSearch,
+            depthTarget: chosenDepth,
+            topicPriority: chosenPriority,
           }),
         });
         setCompiledSpec(res.noteSpec);
@@ -277,9 +330,9 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
         setEditLog([
           {
             role: 'assistant',
-            text: `Compiled "${res.noteSpec.title}" on the ${
+            text: `Compiled "${res.noteSpec.title}" at ${chosenDepth.replace('x', '×')} coursebook depth (${res.noteSpec.detailedSections?.length || 0} deep sections, 65%/35% A4 layout) on the ${
               ILLUSTRATED_TEMPLATES.find((t) => t.id === res.noteSpec.templateId)?.name || res.noteSpec.templateId
-            } template. Inspect the text and template on the left or ask me to change either below.`,
+            } template.`,
           },
         ]);
       }
@@ -402,25 +455,41 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
         title: cleanTitle,
         subjectName: subj?.name || 'Economics',
         subjectCode: subj?.code || '9708',
+        depthTarget,
+        topicPriority,
         paperStyle: 'lined',
         splitFlipped: false,
-        splitRatio: 60,
+        splitRatio: 65,
         paperOrientation: 'portrait',
         accentColor: 'ink',
         stickyColor: 'butter',
         marginScratchpad: '',
-        coreDefinitionTitle: 'Core Syllabus Definition',
+        coreDefinitionTitle: '1. Core Syllabus & Coursebook Definition',
         coreDefinition: 'Paste exact Cambridge syllabus or textbook definition here…',
         formulaOrPrinciple: '',
         primarySectionTitle: 'Textbook Synthesis',
-        primaryIntro: '',
+        primaryIntro: 'Continue your analytical explanation alongside the spiral Coursebook Definition notepad…',
         detailedSections: [
           {
-            numberLabel: '1.',
+            numberLabel: '2.',
             heading: 'Cambridge Textbook & Resource Synthesis',
+            coursebookDefinition: 'Paste key sub-concept coursebook definition for the spiral notepad…',
             paragraphs: [
               'Paste exact paragraphs from your Cambridge textbook, marking schemes, and additional resources here…',
+              'Continuation prose wraps naturally beside the spiral-bound Coursebook Definition notepad.',
             ],
+            exampleBox: {
+              label: 'Worked Example',
+              text: 'Paste a concrete textbook or Economist real-world example inside this purple frame…',
+            },
+            msTopicalBox: {
+              label: 'MS / Topical Qs',
+              year: '2026',
+              points: [
+                'Mark scheme point 1 / topical past-paper trigger…',
+                'Mark scheme point 2 / evaluation chain…',
+              ],
+            },
             verbatimQuotes: [
               {
                 quote: 'Paste exact verbatim quote or syllabus criterion here…',
@@ -490,7 +559,10 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
     setEditLog([
       {
         role: 'assistant',
-        text: 'Opened a blank 60% / 40% A4 paper sheet (Zero AI). Paste your textbook, question paper, or marking scheme text on the left and switch templates, orientation, or colors freely.',
+        text:
+          compilerFlavor === 'topical'
+            ? 'Opened a blank 60% / 40% A4 paper sheet (Zero AI). Paste your question paper and marking scheme text on the left and customize freely.'
+            : 'Opened a blank 65% / 35% A4 Concept Notes sheet (Zero AI) with spiral Coursebook Definition, purple Example box, and paperclip MS/Topical Qs card.',
       },
     ]);
   };
@@ -633,7 +705,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
             A4 Study Paper &amp; Notes Studio
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Printable A4 paper templates with customizable 60% / 40% lined, graph, dotted, or blank margin sheets, torn sticky notes, and verbatim Cambridge content.
+            Printable A4 paper templates with customizable 65% / 35% lined, graph, dotted, or blank margin sheets, spiral coursebook definitions, and torn sticky notes.
           </p>
         </div>
 
@@ -708,7 +780,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {compilerFlavor === 'topical'
                   ? 'Strict Verbatim · Sequence: 2026 → 2020 + Specimen · A4 Portrait only'
-                  : 'Verbatim Textbook + Mark Scheme + Economist cocktail · 60% / 40% A4 Sheet'}
+                  : 'Coursebook-Scaled (2×–3.5×) · 65% Notes / 35% Margin Sheet'}
               </span>
             </div>
 
@@ -780,25 +852,43 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               </div>
             </div>
 
-            {/* Topic starters + Web Search Explanatory Option (Concept Notes) */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Topic starters:</span>
-                {suggestions.map((sug) => (
-                  <button
-                    key={sug}
-                    type="button"
-                    disabled={compiling}
-                    onClick={() => handleCompile(sug)}
-                    className="px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-500/45 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
-                  >
-                    {sug}
-                  </button>
-                ))}
-              </div>
+            {/* Concept Note Coursebook Depth Scaling + Priority Topic Starters + Web Search */}
+            {compilerFlavor === 'illustrated' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mr-1">
+                    Note Depth vs Coursebook:
+                  </span>
+                  {(
+                    [
+                      { id: '2x' as const, priority: 'Moderate' as const, label: '2× Moderate (~5–7p)' },
+                      { id: '2.5x' as const, priority: 'High' as const, label: '2.5× High (~7–9p)' },
+                      { id: '3x' as const, priority: 'Very high' as const, label: '3× Very high (~9–12p)' },
+                      { id: '3.5x' as const, priority: 'Very high' as const, label: '3.5× Major Chapter (~12–16p)' },
+                    ]
+                  ).map((opt) => {
+                    const active = depthTarget === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setDepthTarget(opt.id);
+                          setTopicPriority(opt.priority);
+                        }}
+                        className={`px-2.5 py-1 text-[11px] rounded-lg border transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-500 dark:text-slate-950 font-semibold'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-500/45'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
 
-              {compilerFlavor === 'illustrated' && (
-                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 mt-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={useWebSearch}
@@ -810,10 +900,60 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                     Web Search Explanations
                   </span>
                   <span className="hidden sm:inline text-[10.5px] text-slate-500 dark:text-slate-400">
-                    (adds examples &amp; clarity; definitions stay strictly Textbook &amp; Syllabus)
+                    (examples &amp; clarity; definitions stay strictly Textbook &amp; Syllabus)
                   </span>
                 </label>
-              )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
+                  {syllabusTopics.length > 0 ? 'Syllabus priority topics:' : 'Topic starters:'}
+                </span>
+                {syllabusTopics.length > 0
+                  ? [...syllabusTopics]
+                      .sort((a, b) => {
+                        const rank = (p?: string) => (p === 'Very high' ? 0 : p === 'High' ? 1 : 2);
+                        return rank(a.priority) - rank(b.priority) || a.sort_order - b.sort_order;
+                      })
+                      .map((top) => {
+                        const pri = (top.priority || 'High') as SyllabusPriority;
+                        const dep = (top.depth_target || '2.5x') as DepthTarget;
+                        const isVeryHigh = pri === 'Very high';
+                        const label = `${top.topic_code}: ${top.title}`;
+                        return (
+                          <button
+                            key={top.id}
+                            type="button"
+                            disabled={compiling}
+                            onClick={() => handleCompile(label, dep, pri)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition-colors ${
+                              isVeryHigh
+                                ? 'border-amber-400/80 dark:border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 font-medium hover:border-amber-500'
+                                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-500/45 hover:text-teal-700 dark:hover:text-teal-300'
+                            }`}
+                          >
+                            {isVeryHigh && <Flame className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />}
+                            <span>{label}</span>
+                            <span className="font-mono text-[10px] opacity-75">
+                              · {dep.replace('x', '×')}
+                            </span>
+                          </button>
+                        );
+                      })
+                  : suggestions.map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        disabled={compiling}
+                        onClick={() => handleCompile(sug)}
+                        className="px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-500/45 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
+                      >
+                        {sug}
+                      </button>
+                    ))}
+              </div>
             </div>
 
             {subjectDocs.length > 0 && (
@@ -1345,6 +1485,17 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   </div>
+                                  <input
+                                    type="text"
+                                    value={sec.coursebookDefinition || ''}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.detailedSections || [])];
+                                      next[sIdx] = { ...sec, coursebookDefinition: e.target.value };
+                                      setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                    }}
+                                    placeholder="Spiral Coursebook Definition card text (optional)…"
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                  />
                                   <textarea
                                     rows={4}
                                     value={(sec.paragraphs || []).join('\n\n')}
@@ -1361,6 +1512,40 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
                                     }}
                                     placeholder="Paste full textbook paragraphs (separate paragraphs with a blank line)…"
                                     className="w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 leading-relaxed"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={sec.exampleBox?.text || ''}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.detailedSections || [])];
+                                      next[sIdx] = {
+                                        ...sec,
+                                        exampleBox: {
+                                          ...(sec.exampleBox || { label: 'Example' }),
+                                          text: e.target.value,
+                                        },
+                                      };
+                                      setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                    }}
+                                    placeholder="Purple-bordered worked Example box (optional)…"
+                                    className="w-full px-2 py-1 rounded bg-purple-50/40 dark:bg-slate-950 border border-purple-300/70 dark:border-slate-800"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={(sec.msTopicalBox?.points || []).join('\n')}
+                                    onChange={(e) => {
+                                      const next = [...(compiledSpec.detailedSections || [])];
+                                      next[sIdx] = {
+                                        ...sec,
+                                        msTopicalBox: {
+                                          ...(sec.msTopicalBox || { label: 'MS / Topical Qs' }),
+                                          points: e.target.value.split('\n').filter((line) => line.trim().length > 0),
+                                        },
+                                      };
+                                      setCompiledSpec({ ...compiledSpec, detailedSections: next });
+                                    }}
+                                    placeholder="Paperclip MS / Topical Qs lines (one per line, optional)…"
+                                    className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                                   />
                                   <textarea
                                     rows={2}
@@ -1689,7 +1874,7 @@ export const NotesLibraryView: React.FC<NotesLibraryViewProps> = ({
               <h3 className="text-lg font-semibold font-display text-slate-800 dark:text-slate-100">
                 {compilerFlavor === 'topical'
                   ? 'Printable A4 Portrait Topical Q&A Paper (2026 → 2020 + Specimen)'
-                  : 'Printable A4 Concept Paper (60% Notes / 40% Margin Sheet)'}
+                  : 'Printable A4 Concept Paper (65% Notes / 35% Margin Sheet)'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
                 {compilerFlavor === 'topical'

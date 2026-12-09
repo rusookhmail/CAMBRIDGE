@@ -37,6 +37,7 @@ import {
   generateResearchPlan,
   generateStudiedTopicQuiz,
   generateVocabLessonSession,
+  prioritizeExistingSyllabusTopics,
   queryStudyAssistant,
   recommendVocabForEssay,
   reviewStudentEssay,
@@ -790,6 +791,9 @@ app.get('/api/subjects/:id/syllabus', (req, res) => {
     res.json(
       rows.map((r) => ({
         ...r,
+        priority: r.priority || 'High',
+        depth_target: r.depth_target || '2.5x',
+        priority_reason: r.priority_reason || '',
         subtopics: parseJsonSafe(r.subtopics_json as string, []),
       }))
     );
@@ -825,13 +829,23 @@ app.post('/api/subjects/:id/syllabus/analyze', async (req, res) => {
       topic_code: string;
       title: string;
       description: string;
-      subtopics: { code: string; title: string; objectives: string[] }[];
+      priority?: string;
+      depth_target?: string;
+      priority_reason?: string;
+      subtopics: {
+        code: string;
+        title: string;
+        priority?: string;
+        depth_target?: string;
+        priority_reason?: string;
+        objectives: string[];
+      }[];
     }[];
 
     db.prepare('DELETE FROM syllabus_topics WHERE subject_id = ?').run(subjectId);
     const insertTopic = db.prepare(
-      `INSERT INTO syllabus_topics (id, subject_id, document_id, topic_code, title, description, subtopics_json, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO syllabus_topics (id, subject_id, document_id, topic_code, title, description, priority, depth_target, priority_reason, subtopics_json, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     parsedTopics.forEach((topic, index) => {
@@ -842,6 +856,9 @@ app.post('/api/subjects/:id/syllabus/analyze', async (req, res) => {
         topic.topic_code || String(index + 1),
         topic.title,
         topic.description || '',
+        topic.priority || 'High',
+        topic.depth_target || '2.5x',
+        topic.priority_reason || '',
         JSON.stringify(topic.subtopics || []),
         index
       );
@@ -850,7 +867,45 @@ app.post('/api/subjects/:id/syllabus/analyze', async (req, res) => {
     const saved = db
       .prepare('SELECT * FROM syllabus_topics WHERE subject_id = ? ORDER BY sort_order ASC')
       .all(subjectId) as Record<string, unknown>[];
-    res.json(saved.map((r) => ({ ...r, subtopics: parseJsonSafe(r.subtopics_json as string, []) })));
+    res.json(
+      saved.map((r) => ({
+        ...r,
+        priority: r.priority || 'High',
+        depth_target: r.depth_target || '2.5x',
+        priority_reason: r.priority_reason || '',
+        subtopics: parseJsonSafe(r.subtopics_json as string, []),
+      }))
+    );
+  } catch (err) {
+    sendRouteError(res, err);
+  }
+});
+
+app.post('/api/subjects/:id/syllabus/prioritize', async (req, res) => {
+  try {
+    const subjectId = req.params.id;
+    const subject = db.prepare('SELECT * FROM subjects WHERE id = ?').get(subjectId) as
+      | { id: string; name: string; code: string }
+      | undefined;
+    if (!subject) {
+      res.status(404).json({ error: 'Subject not found' });
+      return;
+    }
+    const updated = (await prioritizeExistingSyllabusTopics({
+      subjectId: subject.id,
+      subjectName: subject.name,
+      subjectCode: subject.code,
+    })) as Record<string, unknown>[];
+
+    res.json(
+      updated.map((r) => ({
+        ...r,
+        priority: r.priority || 'High',
+        depth_target: r.depth_target || '2.5x',
+        priority_reason: r.priority_reason || '',
+        subtopics: parseJsonSafe(r.subtopics_json as string, []),
+      }))
+    );
   } catch (err) {
     sendRouteError(res, err);
   }
@@ -1481,6 +1536,9 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
       numberLabel?: string;
       heading?: string;
       paragraphs?: string[];
+      coursebookDefinition?: string;
+      exampleBox?: { label?: string; text: string; isInternetSource?: boolean };
+      msTopicalBox?: { label?: string; year?: string; points: string[] };
       verbatimQuotes?: { quote: string; source: string }[];
       bulletPoints?: string[];
       keyTerms?: { term: string; exactDefinition: string }[];
@@ -1540,7 +1598,19 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
 
   for (const ds of s.detailedSections || []) {
     lines.push(`## ${ds.numberLabel ? `${ds.numberLabel} ` : ''}${ds.heading || ''}`);
+    if (ds.coursebookDefinition) lines.push(`> **Coursebook Definition:** ${ds.coursebookDefinition}`, '');
     for (const p of ds.paragraphs || []) lines.push(p, '');
+    if (ds.exampleBox?.text) {
+      lines.push(
+        `**${ds.exampleBox.label || 'Worked Example'}${ds.exampleBox.isInternetSource ? ' [Internet Source]' : ''}:** ${ds.exampleBox.text}`,
+        ''
+      );
+    }
+    if (ds.msTopicalBox?.points?.length) {
+      lines.push(`**${ds.msTopicalBox.label || 'MS / Topical Qs'}${ds.msTopicalBox.year ? ` (${ds.msTopicalBox.year})` : ''}:**`);
+      for (const mp of ds.msTopicalBox.points) lines.push(`- ${mp}`);
+      lines.push('');
+    }
     for (const kt of ds.keyTerms || []) lines.push(`- **${kt.term}:** ${kt.exactDefinition}`);
     for (const vq of ds.verbatimQuotes || []) lines.push(`> "${vq.quote}" — *${vq.source}*`, '');
     for (const bp of ds.bulletPoints || []) lines.push(`- ${bp}`);
@@ -1664,12 +1734,14 @@ function compiledNoteToMarkdown(spec: Record<string, unknown>): string {
 
 app.post('/api/notes/compile', async (req, res) => {
   try {
-    const { subjectId, topicPrompt, templateId, documentIds, useWebSearch } = req.body as {
+    const { subjectId, topicPrompt, templateId, documentIds, useWebSearch, depthTarget, topicPriority } = req.body as {
       subjectId?: string;
       topicPrompt?: string;
       templateId?: 'textbook_spread' | 'concept_atlas' | 'exam_blueprint' | 'cornell_dossier';
       documentIds?: string[];
       useWebSearch?: boolean;
+      depthTarget?: '2x' | '2.5x' | '3x' | '3.5x';
+      topicPriority?: 'Very high' | 'High' | 'Moderate';
     };
     if (!subjectId || !topicPrompt?.trim()) {
       res.status(400).json({ error: 'Please select a subject and enter the topic you want to compile.' });
@@ -1684,6 +1756,10 @@ app.post('/api/notes/compile', async (req, res) => {
     }
     const allowedTemplates = new Set(['textbook_spread', 'concept_atlas', 'exam_blueprint', 'cornell_dossier']);
     const cleanTemplate = templateId && allowedTemplates.has(templateId) ? templateId : 'textbook_spread';
+    const allowedDepths = new Set(['2x', '2.5x', '3x', '3.5x']);
+    const cleanDepth = depthTarget && allowedDepths.has(depthTarget) ? depthTarget : undefined;
+    const allowedPriorities = new Set(['Very high', 'High', 'Moderate']);
+    const cleanPriority = topicPriority && allowedPriorities.has(topicPriority) ? topicPriority : undefined;
 
     const compiled = await compileIllustratedNote({
       subjectId: subj.id,
@@ -1693,6 +1769,8 @@ app.post('/api/notes/compile', async (req, res) => {
       templateId: cleanTemplate,
       documentIds: Array.isArray(documentIds) ? documentIds : [],
       useWebSearch: Boolean(useWebSearch),
+      depthTarget: cleanDepth,
+      topicPriority: cleanPriority,
     });
 
     res.json({ noteSpec: compiled });
