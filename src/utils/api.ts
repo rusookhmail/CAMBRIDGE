@@ -36,14 +36,20 @@ const AI_RETRYABLE_PREFIXES = [
 function isRetryableAiEndpoint(url: string, method: string): boolean {
   if (method === 'DELETE' || url.includes('/upload')) return false;
   if (AI_RETRYABLE_PREFIXES.some((prefix) => url.startsWith(prefix))) return true;
-  if (url.endsWith('/summarize') || url.endsWith('/syllabus/analyze')) return true;
+  if (url.endsWith('/summarize') || url.endsWith('/syllabus/analyze') || url.endsWith('/syllabus/prioritize')) {
+    return true;
+  }
   return false;
 }
 
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const method = (options?.method || 'GET').toUpperCase();
-  const canAutoRetry503 = !(options?.body instanceof FormData) && isRetryableAiEndpoint(url, method);
+  const canAutoRetryTransient =
+    !(options?.body instanceof FormData) &&
+    !url.includes('/upload') &&
+    (isRetryableAiEndpoint(url, method) || method === 'GET' || method === 'POST' || method === 'PUT');
 
+  const retryDelays = [2000, 4000, 6000];
   let res: Response;
   let attempt = 0;
   while (true) {
@@ -54,9 +60,10 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
         ...(options?.headers || {}),
       },
     });
-    if (res.status === 503 && canAutoRetry503 && attempt === 0) {
+    if ((res.status === 503 || res.status === 502 || res.status === 504) && canAutoRetryTransient && attempt < retryDelays.length) {
+      const waitMs = retryDelays[attempt];
       attempt += 1;
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, waitMs));
       continue;
     }
     break;

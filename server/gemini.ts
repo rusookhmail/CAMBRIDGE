@@ -25,8 +25,32 @@ function getClient(): GoogleGenAI {
 }
 
 const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const modelCooldownUntil: Record<string, number> = {};
+
+const MAX_CONCURRENT_GEMINI_CALLS = 2;
+let activeGeminiCalls = 0;
+let lastGeminiStartMs = 0;
+const geminiWaitQueue: Array<() => void> = [];
+
+async function withGeminiSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeGeminiCalls >= MAX_CONCURRENT_GEMINI_CALLS) {
+    await new Promise<void>((resolve) => geminiWaitQueue.push(resolve));
+  }
+  activeGeminiCalls += 1;
+  try {
+    const elapsed = Date.now() - lastGeminiStartMs;
+    if (elapsed < 200) {
+      await new Promise((r) => setTimeout(r, 200 - elapsed));
+    }
+    lastGeminiStartMs = Date.now();
+    return await task();
+  } finally {
+    activeGeminiCalls -= 1;
+    const next = geminiWaitQueue.shift();
+    if (next) next();
+  }
+}
 
 function thinkingConfigFor(model: string, level: 'low' | 'default' = 'low') {
   if (level === 'low' && model === PRIMARY_GEMINI_MODEL) {
@@ -82,8 +106,15 @@ function parseGeminiJson<T>(raw: string | undefined, fallback: T): T {
   }
 }
 
-function getErrorStatus(err: unknown): number | undefined {
-  const e = err as { status?: number; code?: number; statusCode?: number; error?: { code?: number; status?: string } };
+function getErrorStatus(err: unknown, depth = 0): number | undefined {
+  if (!err || depth > 3) return undefined;
+  const e = err as {
+    status?: number;
+    code?: number;
+    statusCode?: number;
+    cause?: unknown;
+    error?: { code?: number; status?: string };
+  };
   if (typeof e?.statusCode === 'number') return e.statusCode;
   if (typeof e?.status === 'number') return e.status;
   if (typeof e?.code === 'number') return e.code;
@@ -94,6 +125,9 @@ function getErrorStatus(err: unknown): number | undefined {
     if (typeof parsed?.error?.code === 'number') return parsed.error.code;
   } catch {
     // ignore
+  }
+  if (e?.cause) {
+    return getErrorStatus(e.cause, depth + 1);
   }
   return undefined;
 }
@@ -107,15 +141,22 @@ function parseRetryDelayMs(err: unknown): number | null {
   return Math.min(10_000, Math.max(800, Math.round(sec * 1000)));
 }
 
-function isTransientGeminiError(err: unknown): boolean {
+function isTransientGeminiError(err: unknown, depth = 0): boolean {
+  if (!err || depth > 3) return false;
   const status = getErrorStatus(err);
   if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
     return true;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|high demand|overloaded|try again|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
-    msg
-  );
+  if (
+    /503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|high demand|overloaded|try again|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+  const cause = (err as { cause?: unknown })?.cause;
+  return cause ? isTransientGeminiError(cause, depth + 1) : false;
 }
 
 function formatGeminiError(err: unknown): Error & { statusCode?: number } {
@@ -158,51 +199,64 @@ function formatGeminiError(err: unknown): Error & { statusCode?: number } {
 }
 
 async function callWithRetry<T>(fn: (model: string) => Promise<T>): Promise<T> {
-  const now = Date.now();
-  const primaryInCooldown = (modelCooldownUntil[PRIMARY_GEMINI_MODEL] || 0) > now;
-  const fallbackInCooldown = (modelCooldownUntil[FALLBACK_GEMINI_MODEL] || 0) > now;
+  return withGeminiSlot(async () => {
+    const now = Date.now();
+    const primaryCooldown = modelCooldownUntil[PRIMARY_GEMINI_MODEL] || 0;
+    const fallbackCooldown = modelCooldownUntil[FALLBACK_GEMINI_MODEL] || 0;
+    const primaryInCooldown = primaryCooldown > now;
+    const fallbackInCooldown = fallbackCooldown > now;
 
-  // Prefer whichever model is not currently cooling down from 503/429
-  const firstModel =
-    primaryInCooldown && !fallbackInCooldown ? FALLBACK_GEMINI_MODEL : PRIMARY_GEMINI_MODEL;
-  const secondModel = firstModel === PRIMARY_GEMINI_MODEL ? FALLBACK_GEMINI_MODEL : PRIMARY_GEMINI_MODEL;
+    // Prefer whichever healthy model is not cooling down; if both hit cooldown, prefer the one that cooled down earlier
+    const firstModel =
+      primaryInCooldown && !fallbackInCooldown
+        ? FALLBACK_GEMINI_MODEL
+        : !primaryInCooldown && fallbackInCooldown
+        ? PRIMARY_GEMINI_MODEL
+        : primaryCooldown > fallbackCooldown
+        ? FALLBACK_GEMINI_MODEL
+        : PRIMARY_GEMINI_MODEL;
+    const secondModel = firstModel === PRIMARY_GEMINI_MODEL ? FALLBACK_GEMINI_MODEL : PRIMARY_GEMINI_MODEL;
 
-  const schedule: Array<{ model: string; waitBeforeMs: number }> = [
-    { model: firstModel, waitBeforeMs: 0 },
-    { model: secondModel, waitBeforeMs: 300 },
-    { model: secondModel, waitBeforeMs: 1400 },
-    { model: firstModel, waitBeforeMs: 2600 },
-    { model: secondModel, waitBeforeMs: 4200 },
-    { model: firstModel, waitBeforeMs: 6000 },
-  ];
+    // If firstModel fails, switch to secondModel and stay on it for consecutive retries before retrying firstModel
+    const schedule: Array<{ model: string; waitBeforeMs: number }> = [
+      { model: firstModel, waitBeforeMs: 0 },
+      { model: secondModel, waitBeforeMs: 350 },
+      { model: secondModel, waitBeforeMs: 1200 },
+      { model: secondModel, waitBeforeMs: 2500 },
+      { model: firstModel, waitBeforeMs: 3500 },
+      { model: secondModel, waitBeforeMs: 5000 },
+      { model: secondModel, waitBeforeMs: 7000 },
+      { model: firstModel, waitBeforeMs: 9000 },
+    ];
 
-  let lastError: unknown;
-  let suggestedDelayMs: number | null = null;
+    let lastError: unknown;
+    let suggestedDelayMs: number | null = null;
 
-  for (const step of schedule) {
-    const waitMs = suggestedDelayMs
-      ? Math.max(step.waitBeforeMs, suggestedDelayMs)
-      : step.waitBeforeMs;
-    if (waitMs > 0) {
-      await new Promise((r) => setTimeout(r, waitMs + Math.floor(Math.random() * 350)));
-    }
-    suggestedDelayMs = null;
-
-    try {
-      const result = await fn(step.model);
-      modelCooldownUntil[step.model] = 0;
-      return result;
-    } catch (err) {
-      lastError = err;
-      if (!isTransientGeminiError(err)) {
-        throw formatGeminiError(err);
+    for (const step of schedule) {
+      const waitMs = suggestedDelayMs
+        ? Math.max(step.waitBeforeMs, suggestedDelayMs)
+        : step.waitBeforeMs;
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs + Math.floor(Math.random() * 400)));
       }
-      modelCooldownUntil[step.model] = Date.now() + 90_000;
-      suggestedDelayMs = parseRetryDelayMs(err);
-    }
-  }
+      suggestedDelayMs = null;
 
-  throw formatGeminiError(lastError);
+      try {
+        const result = await fn(step.model);
+        modelCooldownUntil[step.model] = 0;
+        return result;
+      } catch (err) {
+        lastError = err;
+        if (!isTransientGeminiError(err)) {
+          throw formatGeminiError(err);
+        }
+        modelCooldownUntil[step.model] = Date.now() + 120_000;
+        suggestedDelayMs = parseRetryDelayMs(err);
+      }
+    }
+
+    throw formatGeminiError(lastError);
+  });
 }
 
 function getDocumentText(documentId: string, maxChars = 65000): string {
@@ -861,15 +915,29 @@ Format your response clearly in Markdown with:
    - How This Research Contributes Directly to the Essay (Analysis & Evaluation)
 3. **Recommended Credible Reading & Institutional Sources** (referencing only verified findings).`;
 
-  const response = await callWithRetry((model) =>
-    ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    })
-  );
+  let response: GenerateContentResponse;
+  try {
+    response = await callWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      })
+    );
+  } catch (searchErr) {
+    console.warn('Research plan search grounding skipped:', searchErr instanceof Error ? searchErr.message : String(searchErr));
+    response = await callWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          ...thinkingConfigFor(model, 'low'),
+        },
+      })
+    );
+  }
 
   const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
   const seen = new Set<string>();
@@ -1224,15 +1292,29 @@ Structure the notes cleanly in Markdown:
 - **Evaluative Perspectives & Exam Application (AO3)**
 - **Key Takeaways & Revision Questions**`;
 
-  const response = await callWithRetry((model) =>
-    ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    })
-  );
+  let response: GenerateContentResponse;
+  try {
+    response = await callWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      })
+    );
+  } catch (searchErr) {
+    console.warn('Lecture summary search grounding skipped:', searchErr instanceof Error ? searchErr.message : String(searchErr));
+    response = await callWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          ...thinkingConfigFor(model, 'low'),
+        },
+      })
+    );
+  }
 
   return (response.text ?? '').trim();
 }
@@ -2733,7 +2815,9 @@ export async function compileIllustratedNote(params: {
   const docContexts: string[] = [];
   const pdfParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
+  let remainingBudget = 115000;
   for (const docId of chosenIds.slice(0, 6)) {
+    if (remainingBudget <= 2000) break;
     const doc = db
       .prepare('SELECT id, title, section, category, year, session FROM documents WHERE id = ?')
       .get(docId) as
@@ -2741,18 +2825,22 @@ export async function compileIllustratedNote(params: {
       | undefined;
     if (!doc) continue;
     await ensureDocPagesExtracted(doc.id, 550);
-    const charBudget = doc.section === 'library' || doc.section === 'extra' ? 45000 : 28000;
+    const charBudget = Math.min(
+      remainingBudget,
+      doc.section === 'library' || doc.section === 'extra' ? 42000 : 26000
+    );
     const text =
       doc.section === 'past_paper'
         ? getMultiYearTopicalDocText(doc.id, params.topicPrompt, charBudget)
         : getChapterAwareDocText(doc.id, params.topicPrompt, charBudget) || getDocumentText(doc.id, charBudget);
     if (text.length >= 150) {
-      docContexts.push(
-        `[Source Document: "${doc.title}" | Section: ${doc.section} | Category: ${doc.category}${doc.year ? ` | ${doc.year} ${doc.session || ''}` : ''}]\n${text}`
-      );
+      const formatted = `[Source Document: "${doc.title}" | Section: ${doc.section} | Category: ${doc.category}${doc.year ? ` | ${doc.year} ${doc.session || ''}` : ''}]\n${text}`;
+      docContexts.push(formatted);
+      remainingBudget -= formatted.length;
     } else {
-      const built = await buildDocumentPart(doc.id, 18000);
+      const built = await buildDocumentPart(doc.id, Math.min(remainingBudget, 18000));
       docContexts.push(built.textPart);
+      remainingBudget -= built.textPart.length;
       if (built.pdfInlinePart) pdfParts.push(built.pdfInlinePart);
     }
   }
